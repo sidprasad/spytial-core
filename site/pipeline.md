@@ -26,6 +26,10 @@ See the [Height and width FAQ](sizing-faq.md) for embedded containers and respon
 
 The default **Automatic** mode routes edges together after the initial node layout settles. It weighs crossings and shared segments against route length and bends, with the node boxes held fixed. Drag updates use lightweight routing. The Routing dropdown also offers `taut` for individual obstacle-avoiding paths and `grid` for orthogonal routing. Set `layoutFormat` to select a mode explicitly. The old `legacy` value warns and falls back to `taut`.
 
+On this 22-edge build graph, Automatic takes `Config → Checks` around the right side of `Types`. The two drawings share every node coordinate and the same scale. Rings mark crossings on the highlighted arrow. [Spytial-GDL source](examples/routing/build-dependencies.gdl ':ignore')
+
+![The previous Taut routing has 14 crossings. Automatic has 13. The highlighted arrow crosses two edges on the left and one on the right.](examples/routing/build-dependencies.svg)
+
 For higher-quality orthogonal routing, import the opt-in libavoid router: `import 'spytial-core/routers/libavoid'` (npm; also install the optional peer `libavoid-js`). It registers an `Orthogonal (libavoid)` mode and upgrades `grid` in place. The WASM loads asynchronously — wait for it before rendering, or the first layout still routes with the built-in grid and the Routing dropdown misses the libavoid entry: `await libavoidReady`. If your bundler does not serve `libavoid.wasm` next to the libavoid-js module, call `registerLibavoidRouting({ wasmUrl })` right after the import instead.
 
 On a script-tag page, load the entry as a module from an ESM CDN that resolves dependencies — the routing registry is shared, so it plugs into the classic-script core bundle:
