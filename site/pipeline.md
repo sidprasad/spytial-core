@@ -24,7 +24,7 @@ Size it with CSS, as you would a `<div>`. `width` and `height` attributes on the
 Here the graph fills its parent up to 800px wide and has a fixed 600px height.
 See the [Height and width FAQ](sizing-faq.md) for embedded containers and responsive layouts.
 
-Edge routing defaults to the taut router (obstacle-avoiding straight-line paths with rounded bends). Set `layoutFormat="grid"` for orthogonal routing; the Routing dropdown in the rendered toolbar switches modes at runtime. (`layoutFormat="legacy"`, the old curved router, has been removed — the value still parses but warns and routes as taut.)
+The default **Automatic** mode routes edges together after the initial node layout settles. It weighs crossings and shared segments against route length and bends, with the node boxes held fixed. Drag updates use lightweight routing. The Routing dropdown also offers `taut` for individual obstacle-avoiding paths and `grid` for orthogonal routing. Set `layoutFormat` to select a mode explicitly. The old `legacy` value warns and falls back to `taut`.
 
 For higher-quality orthogonal routing, import the opt-in libavoid router: `import 'spytial-core/routers/libavoid'` (npm; also install the optional peer `libavoid-js`). It registers an `Orthogonal (libavoid)` mode and upgrades `grid` in place. The WASM loads asynchronously — wait for it before rendering, or the first layout still routes with the built-in grid and the Routing dropdown misses the libavoid entry: `await libavoidReady`. If your bundler does not serve `libavoid.wasm` next to the libavoid-js module, call `registerLibavoidRouting({ wasmUrl })` right after the import instead.
 

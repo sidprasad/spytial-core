@@ -26,6 +26,7 @@ afterEach(() => {
 
 describe('routing mode registry', () => {
   it('registers the built-ins on import', () => {
+    expect(getRoutingMode('default')?.pipeline).toBe('standard');
     expect(getRoutingMode('taut')?.pipeline).toBe('standard');
     expect(getRoutingMode('grid')?.pipeline).toBe('grid');
   });
@@ -61,10 +62,11 @@ describe('routingMode fallback (component)', () => {
     return el;
   }
 
-  it('resolves unset and "default" to taut without warning', () => {
+  it('selects automatic routing for unset and default, and honors explicit taut', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(makeElement(null).routingMode).toBe('taut');
-    expect(makeElement('default').routingMode).toBe('taut');
+    expect(makeElement(null).routingMode).toBe('default');
+    expect(makeElement('default').routingMode).toBe('default');
+    expect(makeElement('taut').routingMode).toBe('taut');
     expect(warn).not.toHaveBeenCalled();
   });
 
