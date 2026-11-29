@@ -1,18 +1,24 @@
 import { getRouteLength, routePolylineClips } from './geometry';
 import {
   EDGE_CLEARANCE_PX, findParallelOverlap, MAX_CROSSING_OPTIMIZATION_BUDGET_MS,
-  routeTautPolyline, TAUT_BEND_PENALTY_PX, TAUT_CORRIDOR_SEPARATION_PX, TautRouter,
+  routeTautPolyline, TAUT_CORRIDOR_SEPARATION_PX, TautRouter,
 } from './taut-router';
 import type { ObstacleRect, Point, RoutedEdge, RouterHost, RoutingPhase } from './types';
 
-// Costs use the same pixel units as the visibility graph's length and bend costs.
-const CROSSING_PENALTY = 400;
+// First-render tradeoffs, in layout pixels. A shallow intersection is harder
+// to trace than a right-angle crossing. A detour must also pay for its bends,
+// the added pixels, and how much longer it makes this particular connector.
+const RIGHT_ANGLE_CROSSING_PX = 60;
+const SHALLOW_CROSSING_PX = 300;
+const BATCH_BEND_PENALTY_PX = 24;
+const DOUBLED_LENGTH_PENALTY_PX = 60;
 const EPSILON = 1e-6;
 
 interface EdgePath {
   edge: RoutedEdge;
   points: Point[];
   bounds: ObstacleRect;
+  lengthWeight: number;
 }
 
 function pathBounds(points: Point[]): ObstacleRect {
@@ -39,6 +45,7 @@ function segmentPenalty(a: Point, b: Point, other: EdgePath, ports: Point[]): nu
       Math.max(a.y, b.y) < bounds.minY - gap || Math.min(a.y, b.y) > bounds.maxY + gap) return 0;
 
   const dx = b.x - a.x, dy = b.y - a.y;
+  const lenSquared = dx * dx + dy * dy;
   let cost = 0;
   for (let i = 1; i < points.length; i++) {
     const c = points[i - 1], d = points[i];
@@ -56,7 +63,12 @@ function segmentPenalty(a: Point, b: Point, other: EdgePath, ports: Point[]): nu
     const joint = t < EPSILON ? a : t > 1 - EPSILON ? b : undefined;
     const ownWeight = joint && !ports.some(p => samePoint(p, joint)) ? 0.5 : 1;
     const otherJoint = (u < EPSILON && i > 1) || (u > 1 - EPSILON && i < points.length - 1);
-    cost += CROSSING_PENALTY * ownWeight * (otherJoint ? 0.5 : 1);
+    // cos² is zero at 90° and approaches one for shallow crossings in either
+    // direction. A nonzero determinant above rules out zero-length segments.
+    const dot = dx * ex + dy * ey;
+    const cosSquared = Math.min(1, dot * dot / (lenSquared * (ex * ex + ey * ey)));
+    const crossing = RIGHT_ANGLE_CROSSING_PX + (SHALLOW_CROSSING_PX - RIGHT_ANGLE_CROSSING_PX) * cosSquared;
+    cost += crossing * ownWeight * (otherJoint ? 0.5 : 1);
   }
   const overlap = findParallelOverlap([a, b], points);
   if (overlap) cost += 2 * (overlap.sEnd - overlap.sStart) * (1 - overlap.lateral / gap);
@@ -69,10 +81,6 @@ function conflictCost(points: Point[], other: EdgePath, ports: Point[]): number 
   return cost;
 }
 
-function geometryCost(points: Point[]): number {
-  return getRouteLength(points) + (points.length - 2) * TAUT_BEND_PENALTY_PX;
-}
-
 function replacementSaving(path: EdgePath, candidate: Point[], paths: EdgePath[]): number {
   const ports = [path.points[0], path.points[path.points.length - 1]];
   let savedPenalty = 0;
@@ -81,7 +89,10 @@ function replacementSaving(path: EdgePath, candidate: Point[], paths: EdgePath[]
       savedPenalty += conflictCost(path.points, other, ports) - conflictCost(candidate, other, ports);
     }
   }
-  return savedPenalty > 0 ? savedPenalty + geometryCost(path.points) - geometryCost(candidate) : 0;
+  if (savedPenalty <= 0) return 0;
+  const extraLength = getRouteLength(candidate) - getRouteLength(path.points);
+  const extraBends = candidate.length - path.points.length;
+  return savedPenalty - extraLength * path.lengthWeight - extraBends * BATCH_BEND_PENALTY_PX;
 }
 
 /** Start with independent obstacle-avoiding routes, then rip up conflicting
@@ -98,7 +109,11 @@ export class BatchRouter extends TautRouter {
     const paths: EdgePath[] = [];
     for (const edge of host.visibleEdges?.() ?? ordinaryEdges) {
       const points = host.routes.get(edge.id);
-      if (points && points.length >= 2) paths.push({ edge, points, bounds: pathBounds(points) });
+      if (!points || points.length < 2) continue;
+      // Fixed for the search and all rechecks. Adding half the original path
+      // length costs half the doubling penalty on top of the extra distance.
+      const lengthWeight = 1 + DOUBLED_LENGTH_PENALTY_PX / Math.max(1, getRouteLength(points));
+      paths.push({ edge, points, bounds: pathBounds(points), lengthWeight });
     }
     // Stable tie-break for equal savings independently of the DOM order.
     paths.sort((a, b) => a.edge.id < b.edge.id ? -1 : a.edge.id > b.edge.id ? 1 : 0);
@@ -134,8 +149,10 @@ export class BatchRouter extends TautRouter {
       const candidate = routeTautPolyline(
         { point: ports[0], normal: host.portAttachment(edge, 'source').normal },
         { point: ports[1], normal: host.portAttachment(edge, 'target').normal },
-        obstacles, { detours, segmentPenalty: (a, b) =>
-          conflicts.reduce((sum, other) => sum + segmentPenalty(a, b, other, ports), 0) },
+        obstacles, {
+          detours, lengthWeight: path.lengthWeight, bendPenalty: BATCH_BEND_PENALTY_PX,
+          segmentPenalty: (a, b) => conflicts.reduce((sum, other) => sum + segmentPenalty(a, b, other, ports), 0),
+        },
       );
       if (routePolylineClips(candidate, obstacles)) continue;
       const saving = replacementSaving(path, candidate, paths);

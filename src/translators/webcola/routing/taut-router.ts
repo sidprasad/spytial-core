@@ -74,6 +74,8 @@ export const MAX_CROSSING_OPTIMIZATION_BUDGET_MS = 30;
 interface RouteTraffic {
   segmentPenalty(a: Point, b: Point): number;
   detours: ReadonlySet<ObstacleRect>;
+  lengthWeight?: number;
+  bendPenalty?: number;
 }
 
 /**
@@ -167,9 +169,10 @@ export function routeTautPolyline(
 
   // Dijkstra over the (dense) visibility graph. Every intermediate vertex on
   // a path is an obstacle corner the route bends around, so each is charged
-  // TAUT_BEND_PENALTY_PX on top of Euclidean length — between near-equal
-  // candidates, the path with fewer corners wins (no staircase ties).
-  const bendPenalty = TAUT_BEND_PENALTY_PX;
+  // a bend penalty on top of travel distance. Batch routing supplies the same
+  // distance and bend costs it uses to evaluate a replacement after search.
+  const bendPenalty = traffic?.bendPenalty ?? TAUT_BEND_PENALTY_PX;
+  const lengthWeight = traffic?.lengthWeight ?? 1;
   const dist = new Array(n).fill(Infinity);
   const prev = new Array(n).fill(-1);
   const done = new Array(n).fill(false);
@@ -182,7 +185,7 @@ export function routeTautPolyline(
     for (let v = 0; v < n; v++) {
       if (done[v] || v === u || !visible(verts[u], verts[v])) continue;
       const dx = verts[u].x - verts[v].x, dy = verts[u].y - verts[v].y;
-      const w = Math.sqrt(dx * dx + dy * dy) + (v === END ? 0 : bendPenalty)
+      const w = Math.sqrt(dx * dx + dy * dy) * lengthWeight + (v === END ? 0 : bendPenalty)
         + (traffic?.segmentPenalty(verts[u], verts[v]) ?? 0);
       if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
     }

@@ -34,24 +34,77 @@ function draw(host: RouterHost, mode: string, phase?: RoutingPhase) {
   return new Map(host.routes);
 }
 
-function crossesVertical(path: Point[], x: number, top: number, bottom: number) {
-  return path.slice(1).some((p, i) => {
-    const a = path[i], t = (x - a.x) / (p.x - a.x);
-    const y = a.y + t * (p.y - a.y);
-    return t >= 0 && t <= 1 && y > top && y < bottom;
+function crossingAngles(path: Point[], [c, d]: Point[]): number[] {
+  const side = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  return path.slice(1).flatMap((b, i) => {
+    const a = path[i];
+    if (side(a, b, c) * side(a, b, d) >= 0 || side(c, d, a) * side(c, d, b) >= 0) return [];
+    const ax = b.x - a.x, ay = b.y - a.y, bx = d.x - c.x, by = d.y - c.y;
+    return [Math.atan2(Math.abs(ax * by - ay * bx), Math.abs(ax * bx + ay * by)) * 180 / Math.PI];
   });
 }
 
+function refineWithFixedNeighbors(host: RouterHost): Point[] {
+  const edges = host.routerEdges();
+  host.visibleEdges = () => edges;
+  host.routerEdges = () => [edges[0]];
+  getRoutingMode('default')!.createRouter!().finalize!(host, 'initial');
+  return host.routes.get(edges[0].id)!;
+}
+
 describe('automatic first-render routing', () => {
+  it('keeps Config → Checks straight instead of taking four bends for a shallower crossing', () => {
+    // Fixed boxes and ports around this edge in the build-dependencies example, rounded to pixels.
+    const config = box('Config', 0, 0, 68, 30), checks = box('Checks', 61, 192, 68, 30);
+    const schema = box('Schema', -49, 48, 68, 30), types = box('Types', 125, 96, 68, 30);
+    const ir = box('IR', -20, 144, 68, 30);
+    const host = scene([config, checks, schema, types, ir], [
+      [config, checks, 'vertical'], [schema, types, 'horizontal'],
+      [types, ir, 'horizontal'], [types, checks, 'vertical'],
+    ]);
+    const straight = [{ x: 12, y: 15 }, { x: 67, y: 177 }];
+    host.routes.set('ConfigChecks', straight);
+    host.routes.set('SchemaTypes', [{ x: -15, y: 57 }, { x: 91, y: 91 }]);
+    host.routes.set('TypesIR', [{ x: 91, y: 101 }, { x: 14, y: 133 }]);
+    host.routes.set('TypesChecks', [{ x: 115, y: 111 }, { x: 79, y: 177 }]);
+
+    expect(refineWithFixedNeighbors(host)).toEqual(straight);
+  });
+
+  it.each([
+    { offset: 0, scale: 1, detour: false },    // 90° crossing
+    { offset: 65, scale: 1, detour: true },    // 35° crossing
+    { offset: -65, scale: 1, detour: true },   // reflected 35° crossing
+    { offset: 65, scale: 4, detour: false },   // same angle, longer trip around the endpoint
+  ])('balances crossing angle and extra distance (offset $offset, scale $scale)', ({ offset, scale, detour }) => {
+    // Scale the attachment-to-attachment distances while keeping the boxes the same size.
+    const mid = 15 + 105 * scale;
+    const a = box('A', 0, 0), b = box('B', 2 * mid, 0);
+    const c = box('C', mid - offset * scale, -45 * scale - 10);
+    const d = box('D', mid + offset * scale, 45 * scale + 10);
+    const host = scene([a, b, c, d], [[a, b, 'horizontal'], [c, d, 'vertical']]);
+    const baseline = draw(host, 'taut', 'initial');
+    const straight = baseline.get('AB')!, neighbor = baseline.get('CD')!;
+    const [angle] = crossingAngles(straight, neighbor);
+    expect(Math.round(angle)).toBe(offset === 0 ? 90 : 35);
+    const route = refineWithFixedNeighbors(host);
+    if (detour) {
+      expect(crossingAngles(route, neighbor).every(angle => angle > 60)).toBe(true);
+      expect(routePolylineClips(route, host.obstaclesFor(host.routerEdges()[0]))).toBe(false);
+    } else {
+      expect(route).toEqual(straight);
+    }
+  });
+
   it('takes the cheaper uncrossing with all four boxes and attachment points fixed', () => {
     const w = box('W', 0, 65), e = box('E', 200, 135), n = box('N', 90, 0), s = box('S', 90, 100);
     const host = scene([w, e, n, s], [[w, e, 'horizontal'], [n, s, 'vertical']]);
     const taut = draw(host, 'taut', 'initial');
-    expect(crossesVertical(taut.get('WE')!, 90, 10, 90)).toBe(true);
+    expect(crossingAngles(taut.get('WE')!, taut.get('NS')!)).toHaveLength(1);
     const batch = draw(host, 'default', 'initial');
     expect(batch.get('NS')).toEqual(taut.get('NS'));
     const detour = batch.get('WE')!;
-    expect(crossesVertical(detour, 90, 10, 90)).toBe(false);
+    expect(crossingAngles(detour, batch.get('NS')!)).toHaveLength(0);
     expect([detour[0], detour.at(-1)]).toEqual([taut.get('WE')![0], taut.get('WE')!.at(-1)]);
     expect(routePolylineClips(detour, host.obstaclesFor(host.routerEdges()[0]))).toBe(false);
     expect(draw(host, 'default', 'interactive')).toEqual(taut);
@@ -74,13 +127,9 @@ describe('automatic first-render routing', () => {
     const w = box('W', 0, 65), e = box('E', 200, 135), n = box('N', 90, 0), s = box('S', 90, 100);
     const host = scene([w, e, n, s], [[w, e, 'horizontal'], [n, s, 'vertical']]);
     const baseline = draw(host, 'taut');
-    const visible = host.routerEdges();
-    host.visibleEdges = () => visible;
-    host.routerEdges = () => [visible[0]];
-
-    getRoutingMode('default')!.createRouter!().finalize!(host, 'initial');
+    refineWithFixedNeighbors(host);
     expect(host.routes.get('NS')).toBe(baseline.get('NS'));
-    expect(crossesVertical(baseline.get('WE')!, 90, 10, 90)).toBe(true);
-    expect(crossesVertical(host.routes.get('WE')!, 90, 10, 90)).toBe(false);
+    expect(crossingAngles(baseline.get('WE')!, baseline.get('NS')!)).toHaveLength(1);
+    expect(crossingAngles(host.routes.get('WE')!, baseline.get('NS')!)).toHaveLength(0);
   });
 });
