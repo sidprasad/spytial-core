@@ -138,9 +138,14 @@ export interface RouterHost {
    * edges). Exactly these edges reach routeEdge during a pass.
    */
   routerEdges(): RoutedEdge[];
+  /** Also includes visible self-loops and group connectors whose routes are fixed by the host. */
+  visibleEdges?(): RoutedEdge[];
   /** Live map of computed routes by edge id; finalize passes may rewrite entries. */
   routes: Map<string, Point[]>;
 }
+
+/** The first settled drawing (or an explicit routing-mode selection), versus a drag/resume. */
+export type RoutingPhase = 'initial' | 'interactive';
 
 /**
  * A pluggable edge router for the standard pipeline. Routes one node-to-node
@@ -162,7 +167,7 @@ export interface EdgeRouter {
   /** Route one edge. Returns a polyline from source port to target port. */
   routeEdge(edge: RoutedEdge, host: RouterHost): Point[];
   /** Optional post-pass over all routes (e.g. corridor separation). */
-  finalize?(host: RouterHost): void;
+  finalize?(host: RouterHost, phase?: RoutingPhase): void;
 }
 
 /**

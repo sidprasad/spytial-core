@@ -11,6 +11,7 @@ import { LayoutInstance } from '../src/layout/layoutinstance';
 import { parseLayoutSpec } from '../src/layout/layoutspec';
 import { WebColaCnDGraph } from '../src/translators/webcola/webcola-cnd-graph';
 import { requireCola } from '../src/translators/webcola/routing/cola-runtime';
+import { BatchRouter } from '../src/translators/webcola/routing/batch-router';
 
 // Only browser measurements are stubbed. These tests render through the real
 // translator, vendored solver, initial settling loop, and renderer end handler.
@@ -145,6 +146,29 @@ function dragAndRelease(layout: Layout, subject: Node | Group, dx: number, dy: n
 }
 
 describe('first settled WebCola spacing', () => {
+  it('runs the initial routing pass once per layout, including an instant morph, and skips it on group drag', async () => {
+    const graph = new WebColaCnDGraph();
+    graph.setAttribute('morph-speed', '0');
+    const finalize = vi.spyOn(BatchRouter.prototype, 'finalize');
+    const phases = () => finalize.mock.calls.map(([, phase]) => phase);
+    try {
+      const input = chain('x', 20, true);
+      const layout = await render(input, graph);
+      expect(phases()).toEqual(['initial']);
+
+      finalize.mockClear();
+      dragAndRelease(layout, layout.groups()[1], 100, 0);
+      expect(phases().length).toBeGreaterThan(0);
+      expect(new Set(phases())).toEqual(new Set(['interactive']));
+
+      finalize.mockClear();
+      await graph.renderLayout(input, { transitionMode: 'morph' });
+      expect(phases()).toEqual(['initial']);
+    } finally {
+      finalize.mockRestore();
+    }
+  });
+
   it.each([
     ['align: {selector: pair, direction: horizontal}', 'y'],
     ['align: {selector: pair, direction: vertical}', 'x'],

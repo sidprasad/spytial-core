@@ -1,0 +1,26 @@
+%% An illustrative build pipeline. Each arrow runs from a prerequisite to a dependent task.
+Grammar -> Lexer
+Grammar -> Parser
+Grammar -> Docs
+Schema -> Types
+Schema -> Checks
+Schema -> Docs
+Config -> Lexer
+Config -> Checks
+Config -> Emit
+Lexer -> Parser
+Lexer -> Tests
+Parser -> IR
+Parser -> Docs
+Types -> IR
+Types -> Checks
+IR -> Checks
+IR -> Emit
+Checks -> Tests
+Emit -> Tests
+Emit -> Bundle
+Docs -> Bundle
+Tests -> Bundle
+
+@orientation(selector=_links, directions=[below])
+@size(selector=univ, width=68, height=30)

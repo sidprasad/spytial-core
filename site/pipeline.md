@@ -24,7 +24,11 @@ Size it with CSS, as you would a `<div>`. `width` and `height` attributes on the
 Here the graph fills its parent up to 800px wide and has a fixed 600px height.
 See the [Height and width FAQ](sizing-faq.md) for embedded containers and responsive layouts.
 
-Edge routing defaults to the taut router (obstacle-avoiding straight-line paths with rounded bends). Set `layoutFormat="grid"` for orthogonal routing; the Routing dropdown in the rendered toolbar switches modes at runtime. (`layoutFormat="legacy"`, the old curved router, has been removed — the value still parses but warns and routes as taut.)
+The default **Automatic** mode routes edges together after the initial node layout settles, with the node boxes held fixed. It assigns more cost to shallow crossings than to near-perpendicular ones. A detour must improve crossings or shared segments enough to justify its extra bends and distance. The same added distance costs more on a short edge. Drag updates use lightweight routing. The Routing dropdown also offers `taut` for individual obstacle-avoiding paths and `grid` for orthogonal routing. Set `layoutFormat` to select a mode explicitly. The old `legacy` value warns and falls back to `taut`.
+
+The two drawings use the same 12 node rectangles, 22 edges, and scale. The earlier Automatic router charged every crossing equally and sent `Config → Checks` around `Types`. With the revised score, that arrow stays straight and `Lexer → Tests` takes a different route around `Emit`. Rings mark crossings on the highlighted arrow. [Spytial-GDL source](examples/routing/build-dependencies.gdl ':ignore')
+
+![Previous Automatic gives Config to Checks four bends over 327 pixels. Revised Automatic draws it straight in 171 pixels. Crossings in the whole graph fall from 13 to 12.](examples/routing/build-dependencies.svg)
 
 For higher-quality orthogonal routing, import the opt-in libavoid router: `import 'spytial-core/routers/libavoid'` (npm; also install the optional peer `libavoid-js`). It registers an `Orthogonal (libavoid)` mode and upgrades `grid` in place. The WASM loads asynchronously — wait for it before rendering, or the first layout still routes with the built-in grid and the Routing dropdown misses the libavoid entry: `await libavoidReady`. If your bundler does not serve `libavoid.wasm` next to the libavoid-js module, call `registerLibavoidRouting({ wasmUrl })` right after the import instead.
 
