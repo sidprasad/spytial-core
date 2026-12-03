@@ -505,28 +505,54 @@ export class WebColaLayout {
     this.conflictingConstraints = instanceLayout.conflictingConstraints || [];
     this.overlappingNodesData = instanceLayout.overlappingNodes || [];
     this.reintroducedNodesData = instanceLayout.reintroducedNodes || [];
-    this.colaConstraints = instanceLayout.constraints.flatMap(constraint => this.toColaConstraint(constraint));
+    const translatedConstraints = instanceLayout.constraints.flatMap(constraint => this.toColaConstraint(constraint));
 
     // Decide which constraint endpoints stay locked (fixed=1) and which
     // get unfixed. In stability mode (lockUnconstrainedNodes=true) we
     // only unfix endpoints whose prior positions would violate the
     // constraint. Outside stability mode this preserves the historical
     // behavior of unfixing every constrained node.
-    this.applyConstraintAwareLocking(this.colaConstraints);
+    this.applyConstraintAwareLocking(translatedConstraints);
 
     // Apply transitive reduction optimization if we have many constraints
     // Threshold: optimize when we have more than 100 constraints
-    const originalConstraintCount = this.colaConstraints.length;
     const OPTIMIZATION_THRESHOLD = 100;
-    if (originalConstraintCount > OPTIMIZATION_THRESHOLD) {
-      this.colaConstraints = this.optimizeConstraints(this.colaConstraints);
-    }
+    const constraints = translatedConstraints.length > OPTIMIZATION_THRESHOLD
+      ? this.optimizeConstraints(translatedConstraints)
+      : translatedConstraints;
 
-    if (this.colaConstraints.length === 0 && this.dagre_graph) {
+    if (constraints.length === 0 && this.dagre_graph) {
       this.colaNodes.forEach(node => node.fixed = 1);
     }
 
+    this.colaConstraints = this.removeImpliedCoordinateEqualities(constraints);
+  }
 
+  /**
+   * If A.y = B.y and B.y = C.y, the projector can already enforce A.y = C.y.
+   * Keep the first equations that join distinct sets of equal coordinates on
+   * each axis. Unequal box sizes can produce signed offsets: keep those intact.
+   */
+  private removeImpliedCoordinateEqualities(constraints: ColaConstraint[]): ColaConstraint[] {
+    const parents: Partial<Record<'x' | 'y', number[]>> = {};
+    function root(parent: number[], node: number): number {
+      while (parent[node] !== node) {
+        parent[node] = parent[parent[node]];
+        node = parent[node];
+      }
+      return node;
+    }
+
+    return constraints.filter(constraint => {
+      if (constraint.type !== 'separation' || constraint.equality !== true || constraint.gap !== 0) return true;
+      const { axis, left, right } = constraint as ColaSeparationConstraint;
+      const parent = parents[axis] ??= this.colaNodes.map((_, index) => index);
+      const leftRoot = root(parent, left);
+      const rightRoot = root(parent, right);
+      if (leftRoot === rightRoot) return false;
+      parent[rightRoot] = leftRoot;
+      return true;
+    });
   }
 
   /**
@@ -559,7 +585,7 @@ export class WebColaLayout {
         } else if (sepConstraint.axis === 'y' && !sepConstraint.equality) {
           ySeparationConstraints.push(sepConstraint);
         } else {
-          // Alignment constraints (equality: true) should not be reduced
+          // Equalities use a separate reduction after this inequality pass.
           otherConstraints.push(constraint);
         }
       } else {

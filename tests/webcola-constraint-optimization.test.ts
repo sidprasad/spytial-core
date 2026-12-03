@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { JSONDataInstance, IJsonDataInstance } from '../src/data-instance/json-data-instance';
-import { parseLayoutSpec } from '../src/layout/layoutspec';
+import { AlignConstraint, parseLayoutSpec, RelativeOrientationConstraint } from '../src/layout/layoutspec';
+import { isAlignmentConstraint, type AlignmentConstraint, type LayoutNode } from '../src/layout/interfaces';
 import { LayoutInstance } from '../src/layout/layoutinstance';
 import { SGraphQueryEvaluator } from '../src/evaluators/data/sgq-evaluator';
 import { WebColaTranslator, ColaSeparationConstraint } from '../src/translators/webcola/webcolatranslator';
@@ -274,59 +275,85 @@ constraints:${orientationConstraints}
     });
   });
 
-  describe('Alignment Constraints Preservation', () => {
-    it('should not remove alignment constraints during optimization', async () => {
-      // Alignment constraints (equality: true) should never be removed
-      // as they serve a different purpose than separation constraints
-      const jsonData: IJsonDataInstance = {
-        atoms: [
-          { id: 'A', type: 'Node', label: 'A' },
-          { id: 'B', type: 'Node', label: 'B' },
-          { id: 'C', type: 'Node', label: 'C' },
-        ],
-        relations: [
-          {
-            id: 'r1',
-            name: 'r1',
-            types: ['Node', 'Node'],
-            tuples: [{ atoms: ['A', 'B'], types: ['Node', 'Node'] }]
-          },
-        ]
-      };
+  describe('same-coordinate equalities', () => {
+    const translator = new WebColaTranslator();
+    const nodes: LayoutNode[] = ['A', 'B', 'C', 'D', 'E'].map(id => ({
+      id, label: id, width: 60, height: 40, types: ['Node'], mostSpecificType: 'Node', color: '#000', showLabels: true,
+    }));
+    function align(axis: 'x' | 'y', node1: LayoutNode, node2: LayoutNode): AlignmentConstraint {
+      return { axis, node1, node2, sourceConstraint: new AlignConstraint(axis === 'y' ? 'horizontal' : 'vertical', 'pairs') };
+    }
 
-      const layoutSpecStr = `
-constraints:
-  - orientation:
-      selector: r1
-      directions:
-        - right
-  - alignment:
-      selector: Node
-      axis: x
-`;
+    it('keeps the same allowable coordinates on each axis, including disconnected sets', async () => {
+      const [a, b, c, d, e] = nodes;
+      const constraints = [
+        align('y', a, b), align('y', c, b), align('y', a, c), align('y', b, a),
+        align('y', d, e), align('x', a, c), align('x', b, e),
+      ];
+      const result = await translator.translate({ nodes, constraints, edges: [], groups: [] });
+      const retained = result.constraints as ColaSeparationConstraint[];
+      expect(retained).toHaveLength(5);
 
-      const layoutSpec = parseLayoutSpec(layoutSpecStr);
-      const instance = new JSONDataInstance(jsonData);
-      const evaluator = createEvaluator(instance);
+      // Two coordinates suffice to expose any lost or accidental equality:
+      // put one component at 0 and the other at 1. Try every such assignment.
+      for (const axis of ['x', 'y'] as const) {
+        for (let mask = 0; mask < 2 ** nodes.length; mask++) {
+          const coordinate = (i: number) => (mask >> i) & 1;
+          const originalAllows = constraints.filter(c => c.axis === axis).every(c =>
+            coordinate(nodes.indexOf(c.node1)) === coordinate(nodes.indexOf(c.node2)));
+          const reducedAllows = retained.filter(c => c.axis === axis).every(c =>
+            coordinate(c.left) === coordinate(c.right));
+          expect(reducedAllows).toBe(originalAllows);
+        }
+      }
+    });
 
-      const layoutInstance = new LayoutInstance(layoutSpec, evaluator, 0, true);
-      const { layout } = layoutInstance.generateLayout(instance);
+    it('retains signed offsets and minimum gaps alongside a redundant equality', async () => {
+      const [a, b, c] = nodes;
+      const d = { ...nodes[3], width: 80 };
+      const constraints = [
+        align('x', a, d), align('x', d, c),
+        align('x', a, b), align('x', b, c), align('x', c, a),
+        { top: a, bottom: d, minDistance: 25, sourceConstraint: new RelativeOrientationConstraint(['below'], 'pairs') },
+      ];
+      const result = await translator.translate({ nodes: [a, b, c, d], constraints, edges: [], groups: [] });
+      expect(result.constraints).toHaveLength(5);
+      expect(result.constraints.map(c => [c.left, c.right, c.gap, !!c.equality])).toEqual([
+        [0, 3, 10, true], [3, 2, -10, true], [0, 1, 0, true], [1, 2, 0, true],
+        [0, 3, expect.any(Number), false],
+      ]);
+      expect(result.constraints[4].axis).toBe('y');
+      expect(result.constraints[4].gap).toBeGreaterThanOrEqual((a.height + d.height) / 2 + 25);
+    });
 
-      const translator = new WebColaTranslator();
+    it('checks all original alignments when deciding which prior positions to unlock', async () => {
+      const [a, b, c] = nodes;
+      const constraints = [align('y', a, b), align('y', b, c), align('y', a, c)];
+      // AB and BC are each within the 0.5 px lock tolerance. AC is not.
+      const result = await translator.translate({ nodes: [a, b, c], constraints, edges: [], groups: [] }, 800, 600, {
+        lockUnconstrainedNodes: true,
+        priorPositions: {
+          positions: [a, b, c].map((node, i) => ({ id: node.id, x: i * 200, y: i * 0.4 })),
+          transform: { k: 1, x: 0, y: 0 },
+        },
+      });
+      expect(result.constraints).toHaveLength(2);
+      expect(result.nodes.map(node => node.fixed)).toEqual([0, 1, 0]);
+    });
+
+    it('sends 63 equalities for a 64-node all-pairs align rule and preserves the authored pairs and guide edges', async () => {
+      const atoms = Array.from({ length: 64 }, (_, i) => ({ id: `n${i}`, label: `n${i}`, type: 'Node' }));
+      const instance = new JSONDataInstance({ atoms, relations: [] });
+      const spec = parseLayoutSpec('constraints:\n  - align: {selector: "{x, y : Node | x != y}", direction: horizontal}');
+      const { layout, error } = new LayoutInstance(spec, createEvaluator(instance)).generateLayout(instance);
+      expect(error).toBeNull();
       const result = await translator.translate(layout);
-
-      // Both separation and alignment constraints should be present
-      expect(result.colaConstraints.length).toBeGreaterThan(0);
-      
-      // Check that we have both types of constraints
-      const hasOrientation = result.colaConstraints.some(
-        c => c.type === 'separation' && !('equality' in c && (c as ColaSeparationConstraint).equality)
-      );
-      const hasAlignment = result.colaConstraints.some(
-        c => c.type === 'separation' && ('equality' in c && (c as ColaSeparationConstraint).equality)
-      );
-      
-      expect(hasOrientation || hasAlignment).toBe(true);
+      expect(layout.constraints.filter(isAlignmentConstraint)).toHaveLength(2016);
+      expect(result.constraints.filter(c => c.equality)).toHaveLength(63);
+      const guideIds = layout.edges.map(edge => edge.id);
+      expect(guideIds).toHaveLength(63);
+      expect(guideIds.every(id => id.startsWith('_alignment_'))).toBe(true);
+      expect(result.links.map(edge => edge.id)).toEqual(guideIds);
     });
   });
 

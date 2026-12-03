@@ -1,12 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { JSONDataInstance } from '../src/data-instance/json-data-instance';
-import { SGraphQueryEvaluator } from '../src/evaluators/data/sgq-evaluator';
-import { LayoutInstance } from '../src/layout/layoutinstance';
-import { parseLayoutSpec } from '../src/layout/layoutspec';
 import type { Group, Layout, Node } from 'webcola';
 import { JSONDataInstance } from '../src/data-instance/json-data-instance';
 import { SGraphQueryEvaluator } from '../src/evaluators/data/sgq-evaluator';
-import type { InstanceLayout, LayoutConstraint, LayoutNode } from '../src/layout/interfaces';
+import type { AlignmentConstraint, InstanceLayout, LayoutConstraint, LayoutNode } from '../src/layout/interfaces';
 import { LayoutInstance } from '../src/layout/layoutinstance';
 import { parseLayoutSpec } from '../src/layout/layoutspec';
 import { WebColaCnDGraph } from '../src/translators/webcola/webcola-cnd-graph';
@@ -215,6 +211,34 @@ describe('first settled WebCola spacing', () => {
     expectConstraints(layout);
     const [a, b] = layout.groups();
     expect(a.bounds!.X).toBeLessThanOrEqual(b.bounds!.x + 1e-4);
+  });
+
+  it('enforces an omitted first-to-last alignment after both node and group drags', async () => {
+    const input = chain('x', 20, true);
+    // The input already aligns each consecutive pair along y.
+    const closingAlignment: AlignmentConstraint = {
+      node1: input.nodes[0], node2: input.nodes[3], axis: 'y', sourceConstraint: input.constraints[1].sourceConstraint,
+    };
+    input.constraints.push(closingAlignment);
+    const layout = await render(input);
+    const equalities = layout.constraints().filter(c => c.equality);
+    expect(equalities).toHaveLength(3);
+    expect(equalities).not.toContainEqual(expect.objectContaining({ left: 0, right: 3 }));
+    const expectAlignmentAndHulls = () => {
+      expect(layout.nodes()[0].y).toBeCloseTo(layout.nodes()[3].y!, 4);
+      const [left, right] = layout.groups();
+      expect(left.bounds!.X).toBeLessThanOrEqual(right.bounds!.x + 1e-4);
+    };
+    expectAlignmentAndHulls();
+    const initialY = layout.nodes()[0].y!;
+    dragAndRelease(layout, layout.nodes()[3], 0, 80);
+    expect(layout.nodes()[0].y! - initialY).toBeGreaterThan(79);
+    expectAlignmentAndHulls();
+    const beforeGroupDrag = positions(layout);
+    dragAndRelease(layout, layout.groups()[1], 120, 0);
+    expect(layout.nodes()[0].x).toBeCloseTo(beforeGroupDrag[0].x!, 4);
+    expect(layout.nodes()[3].x! - beforeGroupDrag[3].x!).toBeCloseTo(120, 4);
+    expectAlignmentAndHulls();
   });
 
   it.each(['x', 'y'] as const)('lets a user stretch and shorten an edge along %s without pulling its neighbors', async axis => {
