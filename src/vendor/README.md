@@ -4,6 +4,15 @@
 The npm `webcola` dependency is a separate copy; changing it does not update
 this file. Preserve local patches when replacing the vendored runtime.
 
+## Settled solver phases
+
+`Descent.run` ends its current phase when `rungeKutta` returns exactly zero
+squared displacement. The relative convergence test alone divides by zero
+and can exhaust the phase's iteration budget after the nodes stop moving.
+Positive displacements still use the relative test. Each subsequent phase
+starts a fresh run with its own constraints. Regression coverage is in
+`tests/webcola-descent-convergence.test.ts`.
+
 ## Exact alignment and group overlap (#585)
 
 The overlap sweep can defer X separation to Y based on penetration distance,
