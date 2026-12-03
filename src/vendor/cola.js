@@ -577,7 +577,7 @@
             var stress = Number.MAX_VALUE, converged = false;
             while (!converged && iterations-- > 0) {
                 var s = this.rungeKutta();
-                converged = Math.abs(stress / s - 1) < this.threshold;
+                converged = s === 0 || Math.abs(stress / s - 1) < this.threshold;
                 stress = s;
             }
             return stress;
