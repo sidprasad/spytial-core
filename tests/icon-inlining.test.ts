@@ -199,6 +199,8 @@ describe('tick paths keep the icon on its node', () => {
         iconHeight: proto.iconHeight,
         iconX: proto.iconX,
         iconY: proto.iconY,
+        positionPinBadges: proto.positionPinBadges,
+        visualTopRight: proto.visualTopRight,
     };
 
     const mount = () => {

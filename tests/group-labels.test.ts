@@ -101,12 +101,13 @@ describe('group caption SVG', () => {
       container, currentLayout: { nodes: [] }, viewOptions: defaultGraphViewOptions(),
       getCanvasBackground: () => 'white', getFontFamily: () => 'sans-serif',
       calculateGroupLabelFontSize: () => 12, groupLabelColor: () => null,
+      addPinDragHandlers: proto.addPinDragHandlers,
     };
     proto.setupGroupLabels.call(graph, [
       { name: 'Team[Alice:k0]', label: 'Team[Alice]', showLabel: true },
       { name: 'Hidden', label: 'Hidden caption', showLabel: false },
       { name: 'Legacy custom layout', showLabel: true },
-    ], { drag: () => {} });
+    ], { drag: () => d3.drag() });
     const svg = container.node()!;
     expect([...svg.querySelectorAll('.groupLabel')].map(t => t.textContent)).toEqual([
       'Team[Alice]', 'Legacy custom layout',

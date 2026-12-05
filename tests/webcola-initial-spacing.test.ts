@@ -111,7 +111,15 @@ function expectPositions(layout: Layout, expected: { x: number; y: number }[]) {
   });
 }
 
-function dragAndRelease(layout: Layout, subject: Node | Group, dx: number, dy: number) {
+/**
+ * With a graph, also runs the graph's own drag start and end handlers, which
+ * d3-drag calls after WebCola's.
+ */
+function dragAndRelease(layout: Layout, subject: Node | Group, dx: number, dy: number, graph?: WebColaCnDGraph) {
+  const handlers = graph as unknown as {
+    beginPinnedDrag(subject: Node | Group): void;
+    endPinnedDrag(subject: Node | Group): void;
+  } | undefined;
   const synchronous = layout as unknown as { kick(): void; tick(): boolean };
   // Use the vendored adaptor's actual drag operations and resume path. Only
   // replace the animation timer; start() would rebuild the descent state.
@@ -123,6 +131,7 @@ function dragAndRelease(layout: Layout, subject: Node | Group, dx: number, dy: n
   const { x, y } = cola.Layout.dragOrigin(subject);
   try {
     cola.Layout.dragStart(subject);
+    handlers?.beginPinnedDrag(subject);
     for (let step = 1; step <= 8; step++) {
       cola.Layout.drag(subject, { x: x + dx * step / 8, y: y + dy * step / 8 });
       layout.resume();
@@ -130,6 +139,7 @@ function dragAndRelease(layout: Layout, subject: Node | Group, dx: number, dy: n
     expectConstraints(layout);
     const released = positions(layout);
     cola.Layout.dragEnd(subject);
+    handlers?.endPinnedDrag(subject);
     layout.resume();
     // Releasing the pointer must not restart attraction or cause snap-back.
     expectPositions(layout, released);
@@ -316,6 +326,117 @@ describe('first settled WebCola spacing', () => {
     const replacement = await render(chain('x'), graph);
     expectNearTargets(replacement);
     expectConstraints(replacement);
+  });
+});
+
+describe('pinned nodes', () => {
+  const nodeElement = (graph: WebColaCnDGraph, id: string) =>
+    Array.from(graph.shadowRoot!.querySelectorAll<SVGGElement>('.node'))
+      .find(node => (node as unknown as { __data__: { id: string } }).__data__.id === id)!;
+  const click = (target: Element, shiftKey = false) =>
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
+
+  it.each(['x', 'y'] as const)('keeps a pinned node in place when a drag along %s would push it', async axis => {
+    const graph = new WebColaCnDGraph();
+    const layout = await render(chain(axis), graph);
+    expect(graph.setNodePinned('n1', true)).toBe(true);
+    const before = positions(layout);
+    // Unpinned, this drag pushes n1 along (see the minimum-separation test above).
+    dragAndRelease(layout, layout.nodes()[0], axis === 'x' ? 300 : 0, axis === 'y' ? 300 : 0, graph);
+    expect(layout.nodes()[1].x).toBeCloseTo(before[1].x, 1);
+    expect(layout.nodes()[1].y).toBeCloseTo(before[1].y, 1);
+    expect(layout.nodes()[2].x).toBeCloseTo(before[2].x, 1);
+    expect(layout.nodes()[2].y).toBeCloseTo(before[2].y, 1);
+
+    expect(graph.setNodePinned('n1', false)).toBe(true);
+    dragAndRelease(layout, layout.nodes()[0], axis === 'x' ? 300 : 0, axis === 'y' ? 300 : 0, graph);
+    expect(layout.nodes()[1][axis]! - before[1][axis]).toBeGreaterThan(1);
+  });
+
+  it('moves a pinned node when it is dragged and keeps it pinned where it is dropped', async () => {
+    const graph = new WebColaCnDGraph();
+    const layout = await render(chain('x'), graph);
+    graph.setNodePinned('n2', true);
+    const expected = positions(layout);
+    expected[2].x += 200;
+    dragAndRelease(layout, layout.nodes()[2], 200, 0, graph);
+    expectPositions(layout, expected);
+    expect(graph.getPinnedNodeIds()).toEqual(['n2']);
+    dragAndRelease(layout, layout.nodes()[1], 500, 0, graph);
+    expect(layout.nodes()[2].x).toBeCloseTo(expected[2].x, 1);
+    expect(layout.nodes()[2].y).toBeCloseTo(expected[2].y, 1);
+  });
+
+  it('stops a dragged pinned node against another pinned node', async () => {
+    const graph = new WebColaCnDGraph();
+    const layout = await render(chain('x'), graph);
+    graph.setNodePinned('n1', true);
+    graph.setNodePinned('n2', true);
+    const before = positions(layout);
+    dragAndRelease(layout, layout.nodes()[1], 300, 0, graph);
+    expect(layout.nodes()[2].x).toBeCloseTo(before[2].x, 1);
+    expect(layout.nodes()[2].y).toBeCloseTo(before[2].y, 1);
+    expect(layout.nodes()[1].x - before[1].x).toBeGreaterThan(1);
+    expect(graph.getPinnedNodeIds()).toEqual(['n1', 'n2']);
+
+    // Released against n2, n1 is pinned where it stopped, so dragging n0 into
+    // it moves neither pin.
+    const dropped = positions(layout);
+    dragAndRelease(layout, layout.nodes()[0], 500, 0, graph);
+    expect(layout.nodes()[1].x).toBeCloseTo(dropped[1].x, 1);
+    expect(layout.nodes()[2].x).toBeCloseTo(dropped[2].x, 1);
+  });
+
+  it('stops a group with a pinned member against a pinned node', async () => {
+    const graph = new WebColaCnDGraph();
+    const layout = await render(chain('x', 20, true), graph);
+    graph.setNodePinned('n1', true);
+    graph.setNodePinned('n2', true);
+    const before = positions(layout);
+    dragAndRelease(layout, layout.groups()[0], 300, 0, graph);
+    expect(layout.nodes()[2].x).toBeCloseTo(before[2].x, 1);
+    expect(layout.nodes()[2].y).toBeCloseTo(before[2].y, 1);
+    expect(layout.nodes()[1].x - before[1].x).toBeGreaterThan(1);
+    expect(graph.getPinnedNodeIds()).toEqual(['n1', 'n2']);
+  });
+
+  it('pins and unpins a node with Shift-click and marks it with a badge', async () => {
+    const graph = new WebColaCnDGraph();
+    await render(chain('x'), graph);
+    const changes = vi.fn();
+    graph.addEventListener('node-pin-change', event => changes((event as CustomEvent).detail));
+
+    click(nodeElement(graph, 'n1').querySelector('rect')!);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+
+    click(nodeElement(graph, 'n1').querySelector('rect')!, true);
+    expect(graph.getPinnedNodeIds()).toEqual(['n1']);
+    expect(nodeElement(graph, 'n1').classList.contains('pinned')).toBe(true);
+    expect(changes).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'n1', pinned: true }));
+
+    click(nodeElement(graph, 'n1').querySelector('.label')!, true);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+    expect(nodeElement(graph, 'n1').classList.contains('pinned')).toBe(false);
+    expect(changes).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'n1', pinned: false }));
+
+    click(nodeElement(graph, 'n2').querySelector('rect')!, true);
+    click(nodeElement(graph, 'n2').querySelector('.node-pin')!);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+  });
+
+  it.each([
+    ['pinning is off', { nodePin: false }],
+    ['node dragging is off', { nodeDrag: false }],
+  ] as const)('ignores Shift-click when %s, but keeps the programmatic API', async (_, interaction) => {
+    const graph = new WebColaCnDGraph();
+    await render(chain('x'), graph);
+    await graph.setViewOptions({ interaction });
+    click(nodeElement(graph, 'n1').querySelector('rect')!, true);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+
+    graph.setNodePinned('n1', true);
+    click(nodeElement(graph, 'n1').querySelector('.node-pin')!);
+    expect(graph.getPinnedNodeIds()).toEqual(['n1']);
   });
 });
 
