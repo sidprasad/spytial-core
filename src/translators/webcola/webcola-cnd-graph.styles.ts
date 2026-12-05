@@ -258,15 +258,15 @@ export function getGraphCSS({
         50% { opacity: 1; transform: scale(1); }
       }
       
-      /* Make SVG fill the container completely */
-      svg {
+      /* Size the main canvas. Nested icon SVGs use the node dimensions. */
+      #svg {
         width: 100%;          /* Fill container width */
         height: 100%;         /* Fill container height */
         display: block;       /* Remove inline spacing */
         cursor: grab;
       }
       
-      svg:active {
+      #svg:active {
         cursor: grabbing;
       }
       

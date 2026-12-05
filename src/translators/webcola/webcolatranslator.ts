@@ -62,6 +62,8 @@ type NodeWithMetadata = Node & {
   icon: string,
   /** Icon geometry from `atomStyle.iconStyle.placement`: 'full' | 'badge'. */
   iconPlacement?: IconPlacement,
+  /** CSS color of the bundled glyph from `atomStyle.iconStyle.color`. */
+  iconColor?: string,
   /** Icon alpha from `atomStyle.iconStyle.opacity`; absent = opaque. */
   iconOpacity?: number,
   mostSpecificType: string,
@@ -872,6 +874,7 @@ export class WebColaLayout {
       y: y,
       icon: node.icon || '',
       iconPlacement: node.iconPlacement,
+      iconColor: node.iconColor,
       iconOpacity: node.iconOpacity,
       fixed: fixed,
       mostSpecificType: node.mostSpecificType,

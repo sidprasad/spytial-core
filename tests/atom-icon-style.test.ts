@@ -53,7 +53,7 @@ const nodeById = (layout: any, id: string) => layout.nodes.find((n: any) => n.id
 const PERSON_ICON = resolveIconPath('person');
 
 describe('atomStyle iconStyle — end to end', () => {
-    it('carries a resolved path, placement, and opacity onto the LayoutNode', () => {
+    it('carries a resolved path, placement, color, and opacity onto the LayoutNode', () => {
         const { layout } = layoutFor(`
 directives:
   - atomStyle:
@@ -61,12 +61,14 @@ directives:
       iconStyle:
         path: person
         placement: badge
+        color: steelblue
         opacity: 0.5
 `)();
         const n = nodeById(layout, 'n1');
         expect(n.icon).toBe(PERSON_ICON); // bundled name resolved at parse time
         expect(n.icon).toMatch(/^data:image\/svg\+xml/);
         expect(n.iconPlacement).toBe('badge');
+        expect(n.iconColor).toBe('steelblue');
         expect(n.iconOpacity).toBe(0.5);
     });
 

@@ -52,13 +52,15 @@ function isIconPlacement(v: unknown): v is IconPlacement {
  * two rules naming the same icon different ways compose instead of colliding.
  *
  * Every leaf is optional — including `path` — so a supertype rule can supply the
- * icon and a subtype rule tune only its `opacity`, which is the gap-fill
+ * icon and a subtype rule set its `color` or `opacity`, which is the gap-fill
  * inheritance the shared resolver provides. An `iconStyle` that resolves without
  * a `path` draws nothing.
  */
 export type IconStyle = {
     path?: string;
     placement?: IconPlacement;
+    /** CSS color for a bundled icon. Absent = the diagram's theme color. */
+    color?: string;
     /** Alpha in [0,1]. Absent = fully opaque. */
     opacity?: number;
 };
@@ -111,6 +113,7 @@ function parseIconStyle(raw: unknown): IconStyle | undefined {
     // Resolved here so the resolver's equality check sees canonical paths.
     if (typeof r.path === 'string' && r.path.length > 0) iconStyle.path = resolveIconPath(r.path);
     if (isIconPlacement(r.placement)) iconStyle.placement = r.placement;
+    if (typeof r.color === 'string') iconStyle.color = r.color;
     // Alpha only; out-of-range is dropped rather than clamped (mirrors border width).
     if (typeof r.opacity === 'number' && Number.isFinite(r.opacity) && r.opacity >= 0 && r.opacity <= 1) {
         iconStyle.opacity = r.opacity;

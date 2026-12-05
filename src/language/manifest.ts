@@ -53,7 +53,7 @@ import type {
  * current. Bump it in the same commit that changes the language; leave it alone
  * for wording and example fixes.
  */
-export const LANGUAGE_VERSION = '2026-11-18';
+export const LANGUAGE_VERSION = '2026-12-05';
 
 /** How the language is versioned. Shipped in the manifest so a consumer need not infer it. */
 export const LANGUAGE_VERSIONING = {
@@ -148,7 +148,7 @@ const ICON_STYLE_BLOCK: LanguageBlock = {
   name: 'iconStyle',
   description:
     "An icon drawn on an atom. Every leaf is optional, including `path`, so a supertype rule can supply the icon " +
-    'and a subtype rule tune only its opacity.',
+    'and a subtype rule set its color or opacity.',
   fields: [
     {
       name: 'path',
@@ -166,6 +166,11 @@ const ICON_STYLE_BLOCK: LanguageBlock = {
       description:
         '`full` — the icon occupies the box, which stays transparent unless a fillStyle.color is given. ' +
         '`badge` — a small marker in the top-right corner, secondary to the label.',
+    },
+    {
+      name: 'color',
+      type: 'color',
+      description: 'CSS color of a bundled icon. Defaults to the theme color. Icons loaded from URLs or files use their own colors.',
     },
     {
       name: 'opacity',

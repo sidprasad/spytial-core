@@ -23,7 +23,7 @@
  *     - attribute:    { field, selector?, filter?, textStyle?:{size,color} }
  *     - hideField:    { field, selector?, filter? }
  *     - icon:         { path, selector?, showLabels? }  (deprecated → atomStyle)
- *     - atomStyle:    { selector?, fillStyle?:{color}, borderStyle?:{color,width}, iconStyle?:{path,placement,opacity}, textStyle?:{size,color}, showLabel? }
+ *     - atomStyle:    { selector?, fillStyle?:{color}, borderStyle?:{color,width}, iconStyle?:{path,placement,color,opacity}, textStyle?:{size,color}, showLabel? }
  *     - atomColor:    { value, selector? }  (deprecated → atomStyle)
  *     - edgeStyle:    { field, selector?, filter?, lineStyle?:{color,pattern,weight,highlight}, textStyle?:{size,color}, showLabel?, hidden? }
  *     - edgeColor:    { value, field, selector?, filter?, style?, weight?, showLabel?, hidden?, highlight? }  (deprecated → edgeStyle)
@@ -649,14 +649,14 @@ const BORDER_STYLE_FIELDS: readonly FieldSpec[] = [
 ];
 
 /**
- * Shared `iconStyle` block children — an atom's icon, its geometry, and its
- * alpha. No defaults (sparse): the engine treats an absent `placement` as
+ * Shared `iconStyle` block children. No defaults (sparse): the engine treats an absent `placement` as
  * `full`, and seeding it here would emit it as an authored value and break the
  * resolver's compose / collision rules.
  */
 const ICON_STYLE_FIELDS: readonly FieldSpec[] = [
   { key: 'path', kind: 'iconPath', label: 'Icon', placeholder: 'e.g. person, bi:person-fill, https://…' },
   { key: 'placement', kind: 'enum', options: ICON_PLACEMENTS, label: 'Placement' },
+  { key: 'color', kind: 'color', label: 'Color', help: 'Applies to bundled icons such as circle, square, and triangle.' },
   { key: 'opacity', kind: 'number', label: 'Opacity', help: '0–1. Fade a full-bleed icon to use it as a watermark behind the label.' },
 ];
 
