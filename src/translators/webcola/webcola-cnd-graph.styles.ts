@@ -451,6 +451,38 @@ export function getGraphCSS({
       .node-icon {
         color: var(--cnd-label-text, #000);
       }
+
+      /* Badge on a pinned node's top-right corner. Shift-click pins and
+         unpins; the badge also unpins on click. Hidden where nodes cannot be
+         dragged, and without a click cue where the host turned pinning off. */
+      .node-pin {
+        display: none;
+        cursor: pointer;
+      }
+      .pinned > .node-pin {
+        display: inline;
+      }
+      .node-pin-bg {
+        fill: var(--cnd-pin-active, #2563eb);
+        stroke: var(--cnd-canvas-bg, ${canvasBackground});
+        stroke-width: 1.5px;
+      }
+      .node-pin-glyph {
+        fill: #ffffff;
+      }
+      .node-pin:hover .node-pin-glyph {
+        opacity: 0.75;
+      }
+      svg.node-pin-off .node-pin {
+        cursor: default;
+      }
+      svg.node-pin-off .node-pin:hover .node-pin-glyph {
+        opacity: 1;
+      }
+      svg.input-mode .node-pin,
+      svg.node-drag-off .node-pin {
+        display: none;
+      }
       
       #error {
         position: absolute;

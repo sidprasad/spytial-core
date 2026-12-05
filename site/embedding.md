@@ -47,6 +47,7 @@ See the [Height and width FAQ](sizing-faq.md) for complete examples and troubles
 | `toolbar` | `'full'` | `'full'` shows all available controls; `'compact'` shows zoom and fit; `'none'` hides built-in controls. |
 | `controls` | `{}` | Individual boolean overrides: `zoom`, `fit`, `routing`, `theme`, `export`, `editing`. Overrides take precedence over the preset, even `'none'`. Editing controls apply only to `StructuredInputGraph`. |
 | `interaction.nodeDrag` | `true` | Allow constrained dragging of nodes and groups. |
+| `interaction.nodePin` | `true` | Let users Shift-click a node to pin it where it is, and Shift-click again to unpin. Requires `nodeDrag`. |
 | `interaction.panZoom` | `true` | Allow mouse/touch pan and zoom. Programmatic actions still work. |
 | `interaction.structuralEditing` | `true` | Permit the editing capabilities the constructor already enables. `false` blocks structural edits through modifiers, edge handles, edge dialogs, forms, context menus, and Delete/Backspace. |
 | `fontFamily` | `null` | Graph font stack; `null` restores the existing `font-family` attribute or the default Atkinson Hyperlegible stack. |
@@ -63,6 +64,15 @@ dragging a node or group preserves the other nodes' positions unless authored
 constraints, group containment, or non-overlap require them to move. Edge
 lengths can change freely; releasing the pointer does not restore attraction.
 Explicitly rendering a new layout computes its initial arrangement again.
+
+A pinned node stays where it is while other nodes are dragged: they stop against
+it instead of pushing it. Dragging the pinned node itself moves it, and it stays
+pinned where it is dropped. Pinned nodes show a badge on their top-right corner;
+clicking it also unpins. Authored constraints still take precedence. Pins last
+until a new layout is rendered. Hosts can pin from their own controls with
+`setNodePinned(id, pinned)` and read pins with `getPinnedNodeIds()`, whatever
+`nodePin` is set to. Each change fires a `node-pin-change` event with
+`{ id, pinned, position }`.
 
 Controls and permissions update synchronously without rebuilding the graph.
 Font changes remeasure automatic node boxes and rerun the constrained

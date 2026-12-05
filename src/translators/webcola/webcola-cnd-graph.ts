@@ -116,6 +116,8 @@ const DEFAULT_SCALE_FACTOR = 5;
  *   * event.detail: { relationName: string, oldTuple: ITuple, newTuple: ITuple }
  * - 'edge-modification-requested': When user clicks on existing edge to modify it
  *   * event.detail: { oldRelationName: string, newRelationName: string, sourceNodeId: string, targetNodeId: string, tuple: ITuple }
+ * - 'node-pin-change': When a node is pinned or unpinned (Shift-click, its badge, or setNodePinned)
+ *   * event.detail: { id: string, pinned: boolean, position: { x: number, y: number } }
  * 
  * Requests are cancelable; call preventDefault synchronously to reject an edit.
  * Names describe the query projection, not stored relation IDs.
@@ -241,6 +243,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
     } else if (this.inputModeEnabled) {
       this.attachInputModeListeners();
     }
+    this.syncPinAvailability();
     if (this.viewOptions.interaction.nodeDrag && !this.isInputModeActive) this.enableNodeDragging();
     else this.disableNodeDragging();
     if (this.viewOptions.interaction.panZoom && !this.isInputModeActive) this.enableZoom();
@@ -470,6 +473,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
     '--cnd-loading-bg': 'rgba(30, 32, 37, 0.95)',
     '--cnd-loading-text': '#c9cdd4',
     '--cnd-loading-dot': '#5dade2',
+    '--cnd-pin-active': '#3b82f6',
     '--cnd-panel-bg': '#23262d',
     '--cnd-panel-text': '#e6e6e6',
     '--cnd-panel-text-muted': '#a7adb8',
@@ -898,6 +902,26 @@ export class WebColaCnDGraph extends HTMLElementBase {
    * drag end events can report both the previous and new positions.
    */
   private dragStartPositions: Map<string, { x: number; y: number }> = new Map();
+
+  /**
+   * `fixed` bit for a user pin. WebCola locks any node whose `fixed` is
+   * nonzero. Its drag sets bits 2 and 4 and `dragEnd` clears only those, so a
+   * pin survives dragging. Bit 1 is not used because stability mode already
+   * sets it on nodes it locks at prior positions.
+   */
+  private static readonly USER_PIN_FLAG = 8;
+
+  /**
+   * Projection weight of a pinned node. A dragged node is locked at WebCola's
+   * default weight (1000), so when the two compete for space the pin gives
+   * way by 1000 / weight of the overlap. At 1e6 that was ~0.2px for an
+   * ordinary drag, and the pin moved back on release, shifting the released
+   * node. At 1e10 the pin moves less than 1e-4px.
+   */
+  private static readonly USER_PIN_WEIGHT = 1e10;
+
+  /** Radius of the badge drawn on a pinned node's top-right corner. */
+  private static readonly PIN_BADGE_RADIUS = 8;
 
   /**
    * Input mode state management for edge creation and modification
@@ -1991,6 +2015,127 @@ export class WebColaCnDGraph extends HTMLElementBase {
         };
         this.dispatchEvent(new CustomEvent('node-drag-end', { detail }));
       });
+  }
+
+  /**
+   * Pin or unpin a node. A pinned node stays where it is: dragging other nodes
+   * no longer moves it, and they yield to it instead. Dragging the pinned node
+   * itself still moves it, and it stays pinned where it is dropped. Pins last
+   * until the next render.
+   *
+   * @returns false when no node in the current layout has this id
+   */
+  public setNodePinned(id: string, pinned: boolean): boolean {
+    const node = this.currentLayout?.nodes.find(n => n.id === id);
+    if (!node) return false;
+    this.applyNodePin(node, pinned);
+    return true;
+  }
+
+  /** Ids of the nodes the user has pinned in the current layout. */
+  public getPinnedNodeIds(): string[] {
+    return (this.currentLayout?.nodes ?? []).filter(n => this.isNodePinned(n)).map(n => n.id);
+  }
+
+  private isNodePinned(node: NodeWithMetadata): boolean {
+    return ((node.fixed ?? 0) & WebColaCnDGraph.USER_PIN_FLAG) !== 0;
+  }
+
+  private applyNodePin(node: NodeWithMetadata, pinned: boolean): void {
+    if (this.isNodePinned(node) === pinned) return;
+    const lockable = node as NodeWithMetadata & { px?: number; py?: number; fixedWeight?: number };
+    if (pinned) {
+      lockable.fixed = (lockable.fixed ?? 0) | WebColaCnDGraph.USER_PIN_FLAG;
+      // WebCola holds a locked node at (px, py), which may still hold an
+      // earlier drag target. Lock it where it is drawn now.
+      lockable.px = lockable.x;
+      lockable.py = lockable.y;
+      lockable.fixedWeight = WebColaCnDGraph.USER_PIN_WEIGHT;
+    } else {
+      lockable.fixed = (lockable.fixed ?? 0) & ~WebColaCnDGraph.USER_PIN_FLAG;
+      delete lockable.fixedWeight;
+    }
+    if (this.svgNodes) this.syncPinBadges(this.svgNodes.filter((d: NodeWithMetadata) => d === node));
+    this.dispatchEvent(new CustomEvent('node-pin-change', {
+      detail: { id: node.id, pinned, position: { x: node.x, y: node.y } }
+    }));
+  }
+
+  /**
+   * Whether a user can pin and unpin nodes right now. The host decides with
+   * `interaction.nodePin`; pins only matter while nodes can be dragged, and
+   * modifier clicks belong to edge input while input mode is on.
+   */
+  private canTogglePins(): boolean {
+    const { nodeDrag, nodePin } = this.viewOptions.interaction;
+    return nodeDrag && nodePin && !this.isInputModeActive;
+  }
+
+  /**
+   * Shift-click pins or unpins a node. A pinned node carries a badge on its
+   * top-right corner; clicking the badge also unpins it.
+   */
+  private setupPinning(nodeSelection: d3.Selection<SVGGElement, any, any, unknown>): void {
+    const pinnable = nodeSelection.filter((d: NodeWithMetadata) => !this.isHiddenNode(d));
+    pinnable
+      // A Shift-press would otherwise extend the page's text selection.
+      .on('mousedown.pin', () => { if (d3.event.shiftKey) d3.event.preventDefault(); })
+      // d3-drag swallows the click that ends a drag that moved, so only a
+      // Shift-click in place reaches this.
+      .on('click.pin', (d: NodeWithMetadata) => {
+        if (!d3.event.shiftKey || !this.canTogglePins()) return;
+        d3.event.stopPropagation();
+        this.applyNodePin(d, !this.isNodePinned(d));
+      });
+
+    const r = WebColaCnDGraph.PIN_BADGE_RADIUS;
+    const badges = pinnable
+      .append('g')
+      .attr('class', 'node-pin')
+      // Keep a press on the badge off the node's drag and the canvas zoom.
+      .on('mousedown.pin touchstart.pin dblclick.pin', () => d3.event.stopPropagation())
+      .on('click.pin', (d: NodeWithMetadata) => {
+        d3.event.stopPropagation();
+        if (this.canTogglePins()) this.applyNodePin(d, false);
+      });
+    badges.append('circle').attr('class', 'node-pin-bg').attr('r', r);
+    // A pushpin in a 24-unit box, scaled to fit inside the circle.
+    badges.append('path')
+      .attr('class', 'node-pin-glyph')
+      .attr('transform', `scale(${(r * 1.5) / 24}) translate(-12 -12)`)
+      .attr('d', 'M8 3h8v2h-2v5l3 3v1.5H7V13l3-3V5H8z M11.25 14.5h1.5V21l-.75 1.5-.75-1.5z');
+    badges.append('title');
+    this.syncPinBadges(nodeSelection);
+    this.syncPinAvailability();
+  }
+
+  private syncPinBadges(nodeSelection: d3.Selection<SVGGElement, any, any, unknown>): void {
+    nodeSelection.classed('pinned', (d: NodeWithMetadata) => this.isNodePinned(d));
+    nodeSelection.select('.node-pin title')
+      .text(() => this.canTogglePins() ? 'Pinned. Click or Shift-click the node to unpin.' : 'Pinned');
+  }
+
+  /** Lets the stylesheet hide badges, or drop their click cue, when pins can't change. */
+  private syncPinAvailability(): void {
+    const { nodeDrag, nodePin } = this.viewOptions.interaction;
+    this.svg?.classed('node-drag-off', !nodeDrag).classed('node-pin-off', !(nodeDrag && nodePin));
+    if (this.svgNodes) this.syncPinBadges(this.svgNodes);
+  }
+
+  private nodeTooltip(d: NodeWithMetadata): string {
+    if (!this.canTogglePins() || this.isHiddenNode(d)) return `ID: ${d.id}`;
+    return `ID: ${d.id}\nShift-click to ${this.isNodePinned(d) ? 'unpin' : 'pin in place'}`;
+  }
+
+  /** Places each pin badge on its node's top-right corner. */
+  private positionPinBadges(corner: (d: any) => { x: number; y: number }): void {
+    this.svgNodes?.select('.node-pin')
+      .attr('transform', (d: any) => {
+        if (d.x == null || d.y == null) return null;
+        const { x, y } = corner(d);
+        return `translate(${x} ${y})`;
+      })
+      .raise();
   }
 
   /**
@@ -4424,11 +4569,11 @@ export class WebColaCnDGraph extends HTMLElementBase {
         }
       })
     // Show tooltip with node ID only when not in input mode
-      .on('mouseover', function(this: SVGGElement, d: any) {
-          d3.select(this)
+      .on('mouseover', (d: any, i: number, groups: ArrayLike<SVGGElement>) => {
+          d3.select(groups[i])
             .append('title')
             .attr('class', 'node-tooltip')
-            .text(`ID: ${d.id}`);
+            .text(this.nodeTooltip(d));
         
       })
       .on('mouseout', function(this: SVGGElement) {
@@ -4448,6 +4593,9 @@ export class WebColaCnDGraph extends HTMLElementBase {
 
     // Add main node labels with attributes
     this.setupNodeLabels(nodeSelection);
+
+    // Drawn last so the pin badge sits above the labels
+    this.setupPinning(nodeSelection);
 
     return nodeSelection;
   }
@@ -4934,6 +5082,13 @@ export class WebColaCnDGraph extends HTMLElementBase {
               ? `${tspanDys[tspanIdx] ?? lineHeight}px`
               : (tspanIdx === 0 ? `${verticalOffset}px` : `${lineHeight}px`));
       });
+
+    this.positionPinBadges(d => this.visualTopRight(d));
+  }
+
+  /** Top-right corner of a node's drawn box (its visual size, not WebCola's inflated bounds). */
+  private visualTopRight(d: any): { x: number; y: number } {
+    return { x: d.x + (d.visualWidth ?? d.width ?? 0) / 2, y: d.y - (d.visualHeight ?? d.height ?? 0) / 2 };
   }
 
   private updatePositions(): void {
@@ -4993,6 +5148,8 @@ export class WebColaCnDGraph extends HTMLElementBase {
           });
       })
       .raise();
+
+    this.positionPinBadges(d => this.visualTopRight(d));
 
     // Update link paths with stable anchor-based routing to prevent jitter during dragging.
     // Select the main path (identified by data-link-id) so any highlight underlay sibling
@@ -5211,6 +5368,9 @@ export class WebColaCnDGraph extends HTMLElementBase {
                 });
         })
         .raise();
+
+    // Rects follow the WebCola bounds here, so the pin does too.
+    this.positionPinBadges(d => ({ x: d.bounds.X, y: d.bounds.y }));
 
     // UPDATE GROUPS AND GROUP LABELS
     group.attr("x", function (d: any) { return d.bounds.x; })

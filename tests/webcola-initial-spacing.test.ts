@@ -319,6 +319,84 @@ describe('first settled WebCola spacing', () => {
   });
 });
 
+describe('pinned nodes', () => {
+  const nodeElement = (graph: WebColaCnDGraph, id: string) =>
+    Array.from(graph.shadowRoot!.querySelectorAll<SVGGElement>('.node'))
+      .find(node => (node as unknown as { __data__: { id: string } }).__data__.id === id)!;
+  const click = (target: Element, shiftKey = false) =>
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
+
+  it.each(['x', 'y'] as const)('keeps a pinned node in place when a drag along %s would push it', async axis => {
+    const graph = new WebColaCnDGraph();
+    const layout = await render(chain(axis), graph);
+    expect(graph.setNodePinned('n1', true)).toBe(true);
+    const before = positions(layout);
+    // Unpinned, this drag pushes n1 along (see the minimum-separation test above).
+    dragAndRelease(layout, layout.nodes()[0], axis === 'x' ? 300 : 0, axis === 'y' ? 300 : 0);
+    expect(layout.nodes()[1].x).toBeCloseTo(before[1].x, 1);
+    expect(layout.nodes()[1].y).toBeCloseTo(before[1].y, 1);
+    expect(layout.nodes()[2].x).toBeCloseTo(before[2].x, 1);
+    expect(layout.nodes()[2].y).toBeCloseTo(before[2].y, 1);
+
+    expect(graph.setNodePinned('n1', false)).toBe(true);
+    dragAndRelease(layout, layout.nodes()[0], axis === 'x' ? 300 : 0, axis === 'y' ? 300 : 0);
+    expect(layout.nodes()[1][axis]! - before[1][axis]).toBeGreaterThan(1);
+  });
+
+  it('moves a pinned node when it is dragged and keeps it pinned where it is dropped', async () => {
+    const graph = new WebColaCnDGraph();
+    const layout = await render(chain('x'), graph);
+    graph.setNodePinned('n2', true);
+    const expected = positions(layout);
+    expected[2].x += 200;
+    dragAndRelease(layout, layout.nodes()[2], 200, 0);
+    expectPositions(layout, expected);
+    expect(graph.getPinnedNodeIds()).toEqual(['n2']);
+    dragAndRelease(layout, layout.nodes()[1], 500, 0);
+    expect(layout.nodes()[2].x).toBeCloseTo(expected[2].x, 1);
+    expect(layout.nodes()[2].y).toBeCloseTo(expected[2].y, 1);
+  });
+
+  it('pins and unpins a node with Shift-click and marks it with a badge', async () => {
+    const graph = new WebColaCnDGraph();
+    await render(chain('x'), graph);
+    const changes = vi.fn();
+    graph.addEventListener('node-pin-change', event => changes((event as CustomEvent).detail));
+
+    click(nodeElement(graph, 'n1').querySelector('rect')!);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+
+    click(nodeElement(graph, 'n1').querySelector('rect')!, true);
+    expect(graph.getPinnedNodeIds()).toEqual(['n1']);
+    expect(nodeElement(graph, 'n1').classList.contains('pinned')).toBe(true);
+    expect(changes).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'n1', pinned: true }));
+
+    click(nodeElement(graph, 'n1').querySelector('.label')!, true);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+    expect(nodeElement(graph, 'n1').classList.contains('pinned')).toBe(false);
+    expect(changes).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'n1', pinned: false }));
+
+    click(nodeElement(graph, 'n2').querySelector('rect')!, true);
+    click(nodeElement(graph, 'n2').querySelector('.node-pin')!);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+  });
+
+  it.each([
+    ['pinning is off', { nodePin: false }],
+    ['node dragging is off', { nodeDrag: false }],
+  ] as const)('ignores Shift-click when %s, but keeps the programmatic API', async (_, interaction) => {
+    const graph = new WebColaCnDGraph();
+    await render(chain('x'), graph);
+    await graph.setViewOptions({ interaction });
+    click(nodeElement(graph, 'n1').querySelector('rect')!, true);
+    expect(graph.getPinnedNodeIds()).toEqual([]);
+
+    graph.setNodePinned('n1', true);
+    click(nodeElement(graph, 'n1').querySelector('.node-pin')!);
+    expect(graph.getPinnedNodeIds()).toEqual(['n1']);
+  });
+});
+
 describe('cyclic template geometry', () => {
   it.each(['clockwise', 'counterclockwise'])('renders a %s square template', async direction => {
     const ids = ['A', 'B', 'C', 'D'];
