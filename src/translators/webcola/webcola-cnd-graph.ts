@@ -11,6 +11,8 @@ import * as d3VendorModule from '../../vendor/d3.v4.min.js';
  * as `Layout` hides the instance `drag()` this file calls.
  */
 type D3Layout = Layout & ID3StyleLayoutAdaptor;
+/** A node as WebCola locks it: held at (px, py) with `fixedWeight` while `fixed` is nonzero. */
+type LockableNode = NodeWithMetadata & { px?: number; py?: number; fixedWeight?: number };
 import { ITuple } from '../../data-instance/interfaces';
 import { MAIN_LABEL_FONT_SIZE, SECONDARY_FONT_SIZE, LABEL_LINE_HEIGHT_RATIO, resolveAttrFontSize, estimateLabelBox, type SecondaryLine } from '../../layout/text-extent';
 import { FALLBACK_ICON, getInlinableIconSvg } from '../../layout/icon-registry';
@@ -912,11 +914,11 @@ export class WebColaCnDGraph extends HTMLElementBase {
   private static readonly USER_PIN_FLAG = 8;
 
   /**
-   * Projection weight of a pinned node. A dragged node is locked at WebCola's
-   * default weight (1000), so when the two compete for space the pin gives
-   * way by 1000 / weight of the overlap. At 1e6 that was ~0.2px for an
-   * ordinary drag, and the pin moved back on release, shifting the released
-   * node. At 1e10 the pin moves less than 1e-4px.
+   * Projection weight of a pinned node. A dragged node, pinned or not, is
+   * locked at WebCola's default weight (1000), so when the two compete for
+   * space the pin gives way by 1000 / weight of the overlap. At 1e6 that was
+   * ~0.2px for an ordinary drag, and the pin moved back on release, shifting
+   * the released node. At 1e10 the pin moves less than 1e-4px.
    */
   private static readonly USER_PIN_WEIGHT = 1e10;
 
@@ -1896,7 +1898,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
       const nodeDrag = this.colaLayout.drag();
       this.setupNodeDragHandlers(nodeDrag);
       this.svgNodes.call(nodeDrag);
-      if (this.viewOptionsConfigured) this.container?.selectAll('.group, .groupLabel').call(this.colaLayout.drag);
+      if (this.viewOptionsConfigured) this.container?.selectAll('.group, .groupLabel').call(this.addPinDragHandlers(this.colaLayout.drag()));
     }
   }
 
@@ -2015,6 +2017,52 @@ export class WebColaCnDGraph extends HTMLElementBase {
         };
         this.dispatchEvent(new CustomEvent('node-drag-end', { detail }));
       });
+    this.addPinDragHandlers(nodeDrag);
+  }
+
+  /**
+   * Adds the pin handling to a node or group drag behavior. d3-drag calls
+   * these after WebCola's own start and end handlers.
+   */
+  private addPinDragHandlers(drag: any): any {
+    return drag
+      .on('start.pin', (d: any) => this.beginPinnedDrag(d))
+      .on('end.pin', (d: any) => this.endPinnedDrag(d));
+  }
+
+  /** The nodes a drag moves: the node itself, or every member of a group and its subgroups. */
+  private draggedNodes(subject: any): NodeWithMetadata[] {
+    if (subject.leaves === undefined && subject.groups === undefined) return [subject];
+    return [
+      ...(subject.leaves ?? []),
+      ...(subject.groups ?? []).flatMap((group: any) => this.draggedNodes(group)),
+    ];
+  }
+
+  /**
+   * A dragged pinned node uses WebCola's ordinary drag weight, so a stationary
+   * pin outweighs it and stops it. With equal weights the two pins would share
+   * the overlap, and the stationary pin would move.
+   */
+  private beginPinnedDrag(subject: any): void {
+    for (const node of this.draggedNodes(subject)) {
+      if (this.isNodePinned(node)) delete (node as LockableNode).fixedWeight;
+    }
+  }
+
+  /**
+   * On release, a dragged pinned node is pinned where the solver placed it and
+   * gets its pin weight back. Its drag target (px, py) can be inside another
+   * pin that stopped it.
+   */
+  private endPinnedDrag(subject: any): void {
+    for (const node of this.draggedNodes(subject)) {
+      if (!this.isNodePinned(node)) continue;
+      const pin = node as LockableNode;
+      pin.px = pin.x;
+      pin.py = pin.y;
+      pin.fixedWeight = WebColaCnDGraph.USER_PIN_WEIGHT;
+    }
   }
 
   /**
@@ -2043,7 +2091,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
 
   private applyNodePin(node: NodeWithMetadata, pinned: boolean): void {
     if (this.isNodePinned(node) === pinned) return;
-    const lockable = node as NodeWithMetadata & { px?: number; py?: number; fixedWeight?: number };
+    const lockable = node as LockableNode;
     if (pinned) {
       lockable.fixed = (lockable.fixed ?? 0) | WebColaCnDGraph.USER_PIN_FLAG;
       // WebCola holds a locked node at (px, py), which may still hold an
@@ -4334,7 +4382,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
         return WebColaCnDGraph.GROUP_STROKE_OPACITY;
       })
       .call((selection: any) => {
-        if (this.viewOptions.interaction.nodeDrag && (!this.viewOptionsConfigured || !this.isInputModeActive)) selection.call((layout as any).drag);
+        if (this.viewOptions.interaction.nodeDrag && (!this.viewOptionsConfigured || !this.isInputModeActive)) selection.call(this.addPinDragHandlers(layout.drag()));
       });
 
 
@@ -4507,7 +4555,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
 
         return "";
       }).call((selection: any) => {
-        if (this.viewOptions.interaction.nodeDrag && (!this.viewOptionsConfigured || !this.isInputModeActive)) selection.call((layout as any).drag);
+        if (this.viewOptions.interaction.nodeDrag && (!this.viewOptionsConfigured || !this.isInputModeActive)) selection.call(this.addPinDragHandlers(layout.drag()));
       });
   }
 
