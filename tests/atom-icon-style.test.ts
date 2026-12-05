@@ -18,7 +18,8 @@ import { parseLayoutSpec, type LayoutSpec } from '../src/layout/layoutspec';
 import { LayoutInstance, normalizeLegacyDirectives } from '../src/layout/layoutinstance';
 import { SGraphQueryEvaluator } from '../src/evaluators/data/sgq-evaluator';
 import { StyleCollisionError } from '../src/layout/style/style-resolver';
-import { resolveIconPath } from '../src/layout/icon-registry';
+import { getBundledIconNames, resolveIconPath } from '../src/layout/icon-registry';
+import { parseAtomStyleSpec } from '../src/layout/style/atom-style-spec';
 
 const data: IJsonDataInstance = {
     atoms: [
@@ -52,8 +53,26 @@ const nodeById = (layout: any, id: string) => layout.nodes.find((n: any) => n.id
 
 const PERSON_ICON = resolveIconPath('person');
 
+describe('atomStyle shape', () => {
+    it.each(getBundledIconNames())('expands %s to a full-size icon with a transparent box', (shape) => {
+        expect(parseAtomStyleSpec({ shape, iconStyle: { color: 'steelblue' } })).toEqual({
+            fillStyle: { color: 'transparent' },
+            borderStyle: { color: 'transparent' },
+            iconStyle: { path: resolveIconPath(shape), placement: 'full', color: 'steelblue' },
+        });
+    });
+
+    it('uses the normal conflict rules for explicit style fields', () => {
+        expect(() => parseAtomStyleSpec({ shape: 'circle', iconStyle: { placement: 'badge' } })).toThrow(StyleCollisionError);
+    });
+
+    it('ignores names outside the bundled catalog', () => {
+        expect(parseAtomStyleSpec({ shape: 'constructor' })).toEqual({});
+    });
+});
+
 describe('atomStyle iconStyle — end to end', () => {
-    it('carries a resolved path, placement, and opacity onto the LayoutNode', () => {
+    it('carries a resolved path, placement, color, and opacity onto the LayoutNode', () => {
         const { layout } = layoutFor(`
 directives:
   - atomStyle:
@@ -61,12 +80,14 @@ directives:
       iconStyle:
         path: person
         placement: badge
+        color: steelblue
         opacity: 0.5
 `)();
         const n = nodeById(layout, 'n1');
         expect(n.icon).toBe(PERSON_ICON); // bundled name resolved at parse time
         expect(n.icon).toMatch(/^data:image\/svg\+xml/);
         expect(n.iconPlacement).toBe('badge');
+        expect(n.iconColor).toBe('steelblue');
         expect(n.iconOpacity).toBe(0.5);
     });
 

@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spytial:layout-spec-schema:2026-11-18",
+  "$id": "urn:spytial:layout-spec-schema:2026-12-05",
   "title": "Spytial layout specification",
-  "description": "A Spytial spec: constraints (structural layout) and directives (presentation). Spec language 2026-11-18, from spytial-core 6.9.0. This schema is stricter than the engine parser, which silently ignores anything it does not recognize — validating here is how a misspelled key or an out-of-range value gets caught at all. Fetch it from https://cdn.jsdelivr.net/gh/sidprasad/spytial-core@<tag>/docs/spytial-spec.schema.json; pin a tag, since the @main path is overwritten each release.",
-  "x-spytial-language-version": "2026-11-18",
+  "description": "A Spytial spec: constraints (structural layout) and directives (presentation). Spec language 2026-12-05, from spytial-core 6.9.0. This schema is stricter than the engine parser, which silently ignores anything it does not recognize — validating here is how a misspelled key or an out-of-range value gets caught at all. Fetch it from https://cdn.jsdelivr.net/gh/sidprasad/spytial-core@<tag>/docs/spytial-spec.schema.json; pin a tag, since the @main path is overwritten each release.",
+  "x-spytial-language-version": "2026-12-05",
   "x-spytial-core-version": "6.9.0",
   "type": "object",
   "properties": {
@@ -167,7 +167,7 @@
       "additionalProperties": false
     },
     "iconStyle": {
-      "description": "An icon drawn on an atom. Every leaf is optional, including `path`, so a supertype rule can supply the icon and a subtype rule tune only its opacity.",
+      "description": "An icon drawn on an atom. Every leaf is optional, including `path`, so a supertype rule can supply the icon and a subtype rule set its color or opacity.",
       "type": "object",
       "properties": {
         "path": {
@@ -181,6 +181,10 @@
             "full",
             "badge"
           ]
+        },
+        "color": {
+          "description": "CSS color of a bundled icon. Defaults to the theme color. Icons loaded from URLs or files use their own colors.",
+          "type": "string"
         },
         "opacity": {
           "description": "Alpha in [0,1]. Out-of-range values are dropped rather than clamped. Fade a `full` icon to use it as a watermark behind the label. Default when omitted: 1.",
@@ -673,6 +677,49 @@
             "selector": {
               "description": "Which atoms to style. Omit to style every atom. Selector arity: unary — 1 column.",
               "type": "string"
+            },
+            "shape": {
+              "description": "Use any bundled icon as a full-size glyph with a transparent box fill and border.",
+              "type": "string",
+              "enum": [
+                "person",
+                "person-fill",
+                "people",
+                "home",
+                "house",
+                "building",
+                "star",
+                "star-fill",
+                "heart",
+                "heart-fill",
+                "circle",
+                "square",
+                "triangle",
+                "tic-x",
+                "tic-o",
+                "arrow-right",
+                "arrow-left",
+                "arrow-up",
+                "arrow-down",
+                "check",
+                "x",
+                "plus",
+                "minus",
+                "warning",
+                "info",
+                "gear",
+                "database",
+                "folder",
+                "file",
+                "tree",
+                "flower",
+                "car",
+                "envelope",
+                "phone",
+                "flag",
+                "lock",
+                "key"
+              ]
             },
             "fillStyle": {
               "description": "The node's interior fill.",

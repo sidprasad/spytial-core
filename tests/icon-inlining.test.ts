@@ -144,6 +144,18 @@ describe('setupNodeIcons', () => {
         expect(external.querySelector('.node-icon')?.tagName).toBe('image');
     });
 
+    it('colors each bundled glyph independently and leaves external images alone', () => {
+        const circle = { ...bundledNode, icon: resolveIconPath('circle') };
+        const nodes = render([
+            { ...circle, iconColor: 'steelblue' },
+            { ...circle, id: 'n2' },
+            { ...circle, id: 'n3', icon: 'https://example.com/icon.svg', iconColor: 'steelblue' },
+        ]);
+        const icons = nodes.map((node) => node.querySelector<SVGElement>('.node-icon')!);
+        expect(icons.map((icon) => icon.style.color)).toEqual(['steelblue', '', '']);
+        expect(icons[0].getAttribute('fill')).toBe('currentColor');
+    });
+
     it('gives an inlined icon the geometry, opacity and tooltip <image> had', () => {
         const [g] = render([{ ...bundledNode, iconOpacity: 0.4 }]);
         const icon = g.querySelector('.node-icon')!;

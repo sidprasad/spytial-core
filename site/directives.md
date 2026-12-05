@@ -11,9 +11,10 @@ Styles the atoms (nodes) matching a selector. An atom has an interior **fill**, 
 ```yaml
 - atomStyle:
     selector: <unary-selector>                        # Optional (absent = all atoms)
+    shape:       <bundled-icon>                      # Optional (full icon, transparent box)
     fillStyle:   { color: <color> }                   # the interior fill (opt-in)
     borderStyle: { color: <color>, width: <number> }  # the outline
-    iconStyle:   { path: <icon-path>, placement: <full|badge>, opacity: <0..1> }
+    iconStyle:   { path: <icon-path>, placement: <full|badge>, color: <color>, opacity: <0..1> }
     textStyle:   { size: <small|normal|large>, color: <color> }  # the atom's label
     showLabel:   <boolean>                            # Optional (default: true)
 ```
@@ -21,11 +22,13 @@ Styles the atoms (nodes) matching a selector. An atom has an interior **fill**, 
 | Field | Required | Type | Default | Description |
 |-------|----------|------|---------|-------------|
 | `selector` | No | string | all atoms | Unary selector for target atoms |
+| `shape` | No | enum | — | Any [bundled icon](#bundled-icons), drawn full-size with a transparent box |
 | `fillStyle.color` | No | string | — | Interior fill color (opt-in; the default is unfilled) |
 | `borderStyle.color` | No | string | — | Outline color |
 | `borderStyle.width` | No | number | — | Outline thickness in px (must be > 0) |
 | `iconStyle.path` | No | string | — | Icon path, URL, or registered name — see [Icons](#icons) |
 | `iconStyle.placement` | No | enum | `full` | `full` (the icon occupies the box) or `badge` (small top-right marker) |
+| `iconStyle.color` | No | string | theme color | Color of a bundled icon |
 | `iconStyle.opacity` | No | number | `1` | Icon alpha in `[0,1]` |
 | `textStyle.color` | No | string | — | Label color |
 | `textStyle.size` | No | enum | `normal` | `small`/`normal`/`large` — *reserved; not yet applied to the node's own label* |
@@ -39,11 +42,11 @@ When several `atomStyle` rules match one atom their set properties **compose**; 
 
 | Idiom | Spec | Result |
 |---|---|---|
-| **Glyph** | `placement: full`, `showLabel: false` | The icon *is* the node — transparent box, no label |
+| **Glyph** | `placement: full`, `showLabel: false` | Full-size icon with the label hidden |
 | **Badge** | `placement: badge` | Small corner marker beside a normal labelled node |
 | **Watermark** | `placement: full`, low `opacity` | Faded full-size icon behind the label |
 
-A `full` icon leaves the box transparent (a group hull shows through it) unless you ask for a `fillStyle.color`, which wins.
+A `full` icon makes the box fill transparent by default. To hide the outline too, see [Use icons as node shapes](#use-icons-as-node-shapes).
 
 > **`atomColor` is the legacy form** and still works: `value`→`borderStyle.color`, so a node keeps its outline exactly as before. It desugars to `atomStyle` with a deprecation warning. Add a `fillStyle` to give a node a real interior fill.
 >
@@ -232,11 +235,65 @@ Icons are part of [atom styling](#atom-styling) — set them with an `iconStyle`
     iconStyle:
       path: <icon-path>            # bundled name, pack reference, URL, or path
       placement: <full|badge>      # Optional (default: full)
+      color: <color>               # Optional, bundled icons only
       opacity: <0..1>              # Optional (default: 1)
     showLabel: <boolean>           # Optional (default: true)
 ```
 
 > The standalone `- icon:` directive is deprecated but still works. See the [atom styling](#atom-styling) section for how its `showLabels` flag maps onto `showLabel` + `placement`.
+
+### Use icons as node shapes
+
+Set `shape` to any [bundled icon](#bundled-icons), including `circle`, `star`, or `person`. Spytial draws the icon at full size and makes the box fill and border transparent. The label stays visible by default. Set `showLabel: false` for the shape on its own.
+
+```yaml
+directives:
+  - atomStyle:
+      selector: Stop
+      shape: circle
+      iconStyle: { color: "#2563eb" }
+      showLabel: false
+```
+
+`shape` expands to `fillStyle: { color: transparent }`, `borderStyle: { color: transparent }`, and `iconStyle: { path: <bundled-icon>, placement: full }`. These fields follow the usual conflict rules. Use that expanded form with an `iconStyle.path` pointing to an SVG or PNG from a file, URL, or icon pack. `iconStyle.color` colors bundled icons, and other images supply their own colors.
+
+The layout and edge routing still use the rectangular box. Give a circle a square box with a [size constraint](constraints.md#size) so its top, bottom, and sides reach the box edges.
+
+<div class="spytial-diagram" data-height="220" data-caption="The stops use circle icons and the depot uses a square icon.">
+<template class="data">
+{
+  "atoms": [
+    {"id": "a", "type": "Stop", "label": "First stop"},
+    {"id": "b", "type": "Stop", "label": "Second stop"},
+    {"id": "d", "type": "Depot", "label": "Depot"}
+  ],
+  "relations": [
+    {"id": "route", "name": "route", "types": ["univ", "univ"],
+     "tuples": [
+       {"atoms": ["a", "b"], "types": ["Stop", "Stop"]},
+       {"atoms": ["b", "d"], "types": ["Stop", "Depot"]}
+     ]}
+  ]
+}
+</template>
+<template class="spec">
+constraints:
+  - orientation: { selector: route, directions: [directlyRight] }
+  - size: { selector: "Stop + Depot", width: 40, height: 40 }
+directives:
+  - atomStyle:
+      selector: Stop
+      borderStyle: { color: transparent }
+      iconStyle: { path: circle, placement: full, color: "#2563eb" }
+      showLabel: false
+  - atomStyle:
+      selector: Depot
+      borderStyle: { color: transparent }
+      iconStyle: { path: square, placement: full, color: "#c2410c" }
+      showLabel: false
+  - edgeStyle: { field: route, showLabel: false }
+</template>
+</div>
 
 ### Icon Sources
 
@@ -303,7 +360,7 @@ Use a prefix to pull icons from popular icon libraries:
     selector: File
     iconStyle: { path: "https://example.com/icons/file.svg" }
 
-# Shapes for game boards — the icon replaces the node entirely
+# Full-size icons for game boards
 - atomStyle:
     selector: XPlayer
     showLabel: false
@@ -322,7 +379,7 @@ Use a prefix to pull icons from popular icon libraries:
     iconStyle: { opacity: 0.35 }   # path inherited from the Person rule
 ```
 
-<div class="spytial-diagram" data-height="340" data-caption="Live: bundled icons replace the default rectangles — Person uses person, Folder uses folder.">
+<div class="spytial-diagram" data-height="340" data-caption="Person and Folder use bundled icons as corner badges.">
 <template class="data">
 {
   "atoms": [

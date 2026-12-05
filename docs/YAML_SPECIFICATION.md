@@ -446,6 +446,7 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
 ```yaml
 - atomStyle:
     selector: <unary-selector>   # Optional: which atoms to style (absent = all atoms)
+    shape: <bundled-icon>        # Optional: full icon with a transparent box
     fillStyle:                   # Optional: the interior fill (opt-in)
       color: <color>
     borderStyle:                 # Optional: the outline
@@ -454,6 +455,7 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
     iconStyle:                   # Optional: an icon drawn on the atom
       path: <icon-path>
       placement: <full|badge>
+      color: <color>
       opacity: <0..1>
     textStyle:                   # Optional: the atom's own (name) label
       size: <small|normal|large>
@@ -466,11 +468,13 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
 | Field | Required | Type | Default | Description |
 |-------|----------|------|---------|-------------|
 | `selector` | ❌ No | string | all atoms | Unary selector for target atoms |
+| `shape` | ❌ No | enum | — | Any [bundled icon](../site/directives.md#bundled-icons), drawn full-size with a transparent box |
 | `fillStyle.color` | ❌ No | string | — | CSS color of the node's interior fill (opt-in; the default is an unfilled Tufte look where only stroke + label mark the node) |
 | `borderStyle.color` | ❌ No | string | — | CSS color of the node's outline |
 | `borderStyle.width` | ❌ No | number | — | Outline thickness in pixels (must be > 0) |
 | `iconStyle.path` | ❌ No | string | — | Icon path, URL, bundled name (`person`), or icon-pack reference (`bi:person-fill`) |
 | `iconStyle.placement` | ❌ No | enum | `full` | `full` — the icon occupies the box; `badge` — a small top-right marker |
+| `iconStyle.color` | ❌ No | string | theme color | CSS color of a bundled icon |
 | `iconStyle.opacity` | ❌ No | number | `1` | Icon alpha in `[0,1]`; out-of-range values are ignored |
 | `textStyle.size` | ❌ No | enum | `normal` | `small`, `normal`, or `large` — *reserved; not yet applied to the node's own label* |
 | `textStyle.color` | ❌ No | string | — | CSS color of the atom's label |
@@ -482,11 +486,11 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
 
 | Idiom | Spec | Result |
 |---|---|---|
-| **Glyph** | `placement: full`, `showLabel: false` | The icon *is* the node — the box goes transparent, no label |
+| **Glyph** | `placement: full`, `showLabel: false` | Full-size icon with the label hidden |
 | **Badge** | `placement: badge`, `showLabel: true` | Small corner marker beside a normal labelled node |
 | **Watermark** | `placement: full`, `opacity: 0.15`, `showLabel: true` | Faded full-size icon behind the label |
 
-A `full` icon leaves the node's box transparent (so a group hull shows through) unless you ask for a `fillStyle.color`, which wins.
+`shape` is shorthand for a full-size bundled icon with transparent box fill and border. Its expanded fields follow the usual style conflict rules. The layout and edge routing still use the rectangular box. See [Use icons as node shapes](../site/directives.md#use-icons-as-node-shapes) for a live example.
 
 **Examples:**
 
@@ -503,11 +507,12 @@ A `full` icon leaves the node's box transparent (so a group hull shows through) 
     selector: Error
     borderStyle: { color: red }
 
-# Glyph: the icon replaces the node entirely
+# Shape: draw a blue circle with the box and label hidden
 - atomStyle:
-    selector: XCell
+    selector: Stop
+    shape: circle
+    iconStyle: { color: '#2563eb' }
     showLabel: false
-    iconStyle: { path: tic-x }
 
 # Badge: a lock marker alongside the label
 - atomStyle:

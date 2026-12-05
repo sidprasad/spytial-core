@@ -1,6 +1,6 @@
 {
   "language": "spytial-layout-spec",
-  "languageVersion": "2026-11-18",
+  "languageVersion": "2026-12-05",
   "spytialCoreVersion": "6.9.0",
   "versioning": {
     "note": "`languageVersion` is the date the language last changed (YYYY-MM-DD). If it has not moved since the manifest you generated against, nothing you emit needs revisiting. `spytialCoreVersion` records which release produced this file.",
@@ -170,7 +170,7 @@
     },
     {
       "name": "iconStyle",
-      "description": "An icon drawn on an atom. Every leaf is optional, including `path`, so a supertype rule can supply the icon and a subtype rule tune only its opacity.",
+      "description": "An icon drawn on an atom. Every leaf is optional, including `path`, so a supertype rule can supply the icon and a subtype rule set its color or opacity.",
       "fields": [
         {
           "name": "path",
@@ -187,6 +187,11 @@
           "enforcement": "value-ignored",
           "default": "full",
           "description": "`full` — the icon occupies the box, which stays transparent unless a fillStyle.color is given. `badge` — a small marker in the top-right corner, secondary to the label."
+        },
+        {
+          "name": "color",
+          "type": "color",
+          "description": "CSS color of a bundled icon. Defaults to the theme color. Icons loaded from URLs or files use their own colors."
         },
         {
           "name": "opacity",
@@ -647,6 +652,51 @@
             }
           ],
           "description": "Which atoms to style. Omit to style every atom."
+        },
+        {
+          "name": "shape",
+          "type": "enum",
+          "values": [
+            "person",
+            "person-fill",
+            "people",
+            "home",
+            "house",
+            "building",
+            "star",
+            "star-fill",
+            "heart",
+            "heart-fill",
+            "circle",
+            "square",
+            "triangle",
+            "tic-x",
+            "tic-o",
+            "arrow-right",
+            "arrow-left",
+            "arrow-up",
+            "arrow-down",
+            "check",
+            "x",
+            "plus",
+            "minus",
+            "warning",
+            "info",
+            "gear",
+            "database",
+            "folder",
+            "file",
+            "tree",
+            "flower",
+            "car",
+            "envelope",
+            "phone",
+            "flag",
+            "lock",
+            "key"
+          ],
+          "enforcement": "value-ignored",
+          "description": "Use any bundled icon as a full-size glyph with a transparent box fill and border."
         },
         {
           "name": "fillStyle",

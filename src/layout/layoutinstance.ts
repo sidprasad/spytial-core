@@ -1674,6 +1674,7 @@ export class LayoutInstance {
                 labels: nodeLabels,
                 icon: iconStyle?.path ?? this.DEFAULT_NODE_ICON_PATH,
                 iconPlacement: iconPlacement,
+                iconColor: iconStyle?.color,
                 iconOpacity: iconStyle?.opacity,
                 height: height,
                 width: width,

@@ -4690,7 +4690,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
   private setupNodeIcons(nodeSelection: d3.Selection<SVGGElement, any, any, unknown>): void {
     const icons = nodeSelection
       .filter((d: any) => d.icon) // Only nodes with icons
-      .append((d: any) => this.buildIconElement(d.icon))
+      .append((d: any) => this.buildIconElement(d.icon, d.iconColor))
       .attr("class", "node-icon")
       .attr("width", (d: any) => this.iconWidth(d))
       .attr("height", (d: any) => this.iconHeight(d))
@@ -4756,9 +4756,13 @@ export class WebColaCnDGraph extends HTMLElementBase {
    * `undefined` for anything this package did not author — so an author-supplied
    * path can never be injected as markup.
    */
-  private buildIconElement(icon: string): SVGElement {
+  private buildIconElement(icon: string, color?: string): SVGElement {
     const markup = getInlinableIconSvg(icon);
-    if (markup) return WebColaCnDGraph.inlineIconFromMarkup(markup);
+    if (markup) {
+      const svg = WebColaCnDGraph.inlineIconFromMarkup(markup);
+      if (color) svg.style.color = color;
+      return svg;
+    }
     const image = document.createElementNS('http://www.w3.org/2000/svg', 'image');
     image.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', icon);
     return image;

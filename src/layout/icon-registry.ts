@@ -223,7 +223,7 @@ export function getIconPacks(): IconPackInfo[] {
  * Check if an icon name is a bundled icon.
  */
 export function isBundledIcon(iconPath: string): boolean {
-  return iconPath in BUNDLED_ICONS;
+  return Object.prototype.hasOwnProperty.call(BUNDLED_ICONS, iconPath);
 }
 
 const BUNDLED_PREFIX = 'data:image/svg+xml,';

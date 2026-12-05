@@ -23,7 +23,7 @@
  *     - attribute:    { field, selector?, filter?, textStyle?:{size,color} }
  *     - hideField:    { field, selector?, filter? }
  *     - icon:         { path, selector?, showLabels? }  (deprecated → atomStyle)
- *     - atomStyle:    { selector?, fillStyle?:{color}, borderStyle?:{color,width}, iconStyle?:{path,placement,opacity}, textStyle?:{size,color}, showLabel? }
+ *     - atomStyle:    { selector?, shape?, fillStyle?:{color}, borderStyle?:{color,width}, iconStyle?:{path,placement,color,opacity}, textStyle?:{size,color}, showLabel? }
  *     - atomColor:    { value, selector? }  (deprecated → atomStyle)
  *     - edgeStyle:    { field, selector?, filter?, lineStyle?:{color,pattern,weight,highlight}, textStyle?:{size,color}, showLabel?, hidden? }
  *     - edgeColor:    { value, field, selector?, filter?, style?, weight?, showLabel?, hidden?, highlight? }  (deprecated → edgeStyle)
@@ -39,6 +39,7 @@
  */
 
 import type { Diagnostic, FieldSpec, ItemDefinition, ItemKind } from './types';
+import { getBundledIconNames } from '../../layout/icon-registry';
 
 // Default starting values carried over from the retired NoCodeView editor
 // (its constants module is gone; these are now the canonical copies).
@@ -649,14 +650,14 @@ const BORDER_STYLE_FIELDS: readonly FieldSpec[] = [
 ];
 
 /**
- * Shared `iconStyle` block children — an atom's icon, its geometry, and its
- * alpha. No defaults (sparse): the engine treats an absent `placement` as
+ * Shared `iconStyle` block children. No defaults (sparse): the engine treats an absent `placement` as
  * `full`, and seeding it here would emit it as an authored value and break the
  * resolver's compose / collision rules.
  */
 const ICON_STYLE_FIELDS: readonly FieldSpec[] = [
   { key: 'path', kind: 'iconPath', label: 'Icon', placeholder: 'e.g. person, bi:person-fill, https://…' },
   { key: 'placement', kind: 'enum', options: ICON_PLACEMENTS, label: 'Placement' },
+  { key: 'color', kind: 'color', label: 'Color', help: 'Applies to bundled icons such as circle, square, and triangle.' },
   { key: 'opacity', kind: 'number', label: 'Opacity', help: '0–1. Fade a full-bleed icon to use it as a watermark behind the label.' },
 ];
 
@@ -691,6 +692,7 @@ const atomStyle: ItemDefinition = {
   description: 'Style matching atoms — fill, border, icon, and label.',
   fields: [
     { key: 'selector', kind: 'selector', label: 'Selector', selectorArity: 'unary' },
+    { key: 'shape', kind: 'enum', options: getBundledIconNames(), label: 'Shape', help: 'Draw any bundled icon with a transparent box.' },
     { key: 'fillStyle', kind: 'group', label: 'Fill style', children: FILL_STYLE_FIELDS },
     { key: 'borderStyle', kind: 'group', label: 'Border style', children: BORDER_STYLE_FIELDS },
     { key: 'iconStyle', kind: 'group', label: 'Icon style', children: ICON_STYLE_FIELDS },

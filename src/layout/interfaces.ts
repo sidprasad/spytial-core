@@ -125,6 +125,8 @@ export interface LayoutNode {
      * Defaults to `full`. Meaningless without an {@link icon}.
      */
     iconPlacement? : IconPlacement;
+    /** CSS color of the bundled glyph, from `atomStyle.iconStyle.color`. */
+    iconColor? : string;
     /** Icon alpha in [0,1] from `atomStyle.iconStyle.opacity`. Undefined = opaque. */
     iconOpacity? : number;
     width : number;
