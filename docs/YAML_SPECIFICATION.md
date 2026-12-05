@@ -446,7 +446,6 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
 ```yaml
 - atomStyle:
     selector: <unary-selector>   # Optional: which atoms to style (absent = all atoms)
-    shape: <bundled-icon>        # Optional: full icon with a transparent box
     fillStyle:                   # Optional: the interior fill (opt-in)
       color: <color>
     borderStyle:                 # Optional: the outline
@@ -468,7 +467,6 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
 | Field | Required | Type | Default | Description |
 |-------|----------|------|---------|-------------|
 | `selector` | ❌ No | string | all atoms | Unary selector for target atoms |
-| `shape` | ❌ No | enum | — | Any [bundled icon](../site/directives.md#bundled-icons), drawn full-size with a transparent box |
 | `fillStyle.color` | ❌ No | string | — | CSS color of the node's interior fill (opt-in; the default is an unfilled Tufte look where only stroke + label mark the node) |
 | `borderStyle.color` | ❌ No | string | — | CSS color of the node's outline |
 | `borderStyle.width` | ❌ No | number | — | Outline thickness in pixels (must be > 0) |
@@ -490,7 +488,7 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
 | **Badge** | `placement: badge`, `showLabel: true` | Small corner marker beside a normal labelled node |
 | **Watermark** | `placement: full`, `opacity: 0.15`, `showLabel: true` | Faded full-size icon behind the label |
 
-`shape` is shorthand for a full-size bundled icon with transparent box fill and border. Its expanded fields follow the usual style conflict rules. The layout and edge routing still use the rectangular box. See [Use icons as node shapes](../site/directives.md#use-icons-as-node-shapes) for a live example.
+A full-size icon gives the box a transparent fill by default. Set `borderStyle.color` to `transparent` to hide the outline as well. The layout and edge routing still use the rectangular box. See [Use icons as node shapes](../site/directives.md#use-icons-as-node-shapes) for a live example.
 
 **Examples:**
 
@@ -510,8 +508,8 @@ Styles the atoms (nodes) matching a selector. An atom is a composite of an inter
 # Shape: draw a blue circle with the box and label hidden
 - atomStyle:
     selector: Stop
-    shape: circle
-    iconStyle: { color: '#2563eb' }
+    borderStyle: { color: transparent }
+    iconStyle: { path: circle, placement: full, color: '#2563eb' }
     showLabel: false
 
 # Badge: a lock marker alongside the label

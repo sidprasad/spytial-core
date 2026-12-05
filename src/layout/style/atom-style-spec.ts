@@ -16,7 +16,7 @@ import { parseTextStyle } from './text-style';
 import type { TextStyle } from './text-style';
 import { resolveStyle } from './style-resolver';
 import type { StyleContribution } from './style-resolver';
-import { isBundledIcon, resolveIconPath } from '../icon-registry';
+import { resolveIconPath } from '../icon-registry';
 
 /** Sparse fill styling of an atom's rectangle. `type`, so it stays assignable to SparseStyle. */
 export type FillStyle = {
@@ -143,20 +143,6 @@ export function parseAtomStyleSpec(raw: unknown): AtomStyleSpec {
     if (iconStyle) spec.iconStyle = iconStyle;
 
     if (typeof r.showLabel === 'boolean') spec.showLabel = r.showLabel;
-
-    if (typeof r.shape === 'string' && isBundledIcon(r.shape)) {
-        return resolveStyle([
-            {
-                source: `shape: ${r.shape}`,
-                style: {
-                    fillStyle: { color: 'transparent' },
-                    borderStyle: { color: 'transparent' },
-                    iconStyle: { path: resolveIconPath(r.shape), placement: 'full' },
-                },
-            },
-            { source: 'explicit atomStyle fields', style: spec },
-        ]) as AtomStyleSpec;
-    }
 
     return spec;
 }

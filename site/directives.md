@@ -11,7 +11,6 @@ Styles the atoms (nodes) matching a selector. An atom has an interior **fill**, 
 ```yaml
 - atomStyle:
     selector: <unary-selector>                        # Optional (absent = all atoms)
-    shape:       <bundled-icon>                      # Optional (full icon, transparent box)
     fillStyle:   { color: <color> }                   # the interior fill (opt-in)
     borderStyle: { color: <color>, width: <number> }  # the outline
     iconStyle:   { path: <icon-path>, placement: <full|badge>, color: <color>, opacity: <0..1> }
@@ -22,7 +21,6 @@ Styles the atoms (nodes) matching a selector. An atom has an interior **fill**, 
 | Field | Required | Type | Default | Description |
 |-------|----------|------|---------|-------------|
 | `selector` | No | string | all atoms | Unary selector for target atoms |
-| `shape` | No | enum | — | Any [bundled icon](#bundled-icons), drawn full-size with a transparent box |
 | `fillStyle.color` | No | string | — | Interior fill color (opt-in; the default is unfilled) |
 | `borderStyle.color` | No | string | — | Outline color |
 | `borderStyle.width` | No | number | — | Outline thickness in px (must be > 0) |
@@ -244,18 +242,18 @@ Icons are part of [atom styling](#atom-styling) — set them with an `iconStyle`
 
 ### Use icons as node shapes
 
-Set `shape` to any [bundled icon](#bundled-icons), including `circle`, `star`, or `person`. Spytial draws the icon at full size and makes the box fill and border transparent. The label stays visible by default. Set `showLabel: false` for the shape on its own.
+To draw a node as a circle, star, or any other [bundled icon](#bundled-icons), use `iconStyle.placement: full`. Leave `fillStyle` unset for a transparent fill and set `borderStyle.color` to `transparent` to hide the outline. Set `showLabel: false` for the icon on its own.
 
 ```yaml
 directives:
   - atomStyle:
       selector: Stop
-      shape: circle
-      iconStyle: { color: "#2563eb" }
+      borderStyle: { color: transparent }
+      iconStyle: { path: circle, placement: full, color: "#2563eb" }
       showLabel: false
 ```
 
-`shape` expands to `fillStyle: { color: transparent }`, `borderStyle: { color: transparent }`, and `iconStyle: { path: <bundled-icon>, placement: full }`. These fields follow the usual conflict rules. Use that expanded form with an `iconStyle.path` pointing to an SVG or PNG from a file, URL, or icon pack. `iconStyle.color` colors bundled icons, and other images supply their own colors.
+`iconStyle.color` colors bundled icons. You can also supply your own SVG or PNG as the path. An image from a file, URL, or icon pack uses its own colors.
 
 The layout and edge routing still use the rectangular box. Give a circle a square box with a [size constraint](constraints.md#size) so its top, bottom, and sides reach the box edges.
 

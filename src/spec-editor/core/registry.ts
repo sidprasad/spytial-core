@@ -23,7 +23,7 @@
  *     - attribute:    { field, selector?, filter?, textStyle?:{size,color} }
  *     - hideField:    { field, selector?, filter? }
  *     - icon:         { path, selector?, showLabels? }  (deprecated → atomStyle)
- *     - atomStyle:    { selector?, shape?, fillStyle?:{color}, borderStyle?:{color,width}, iconStyle?:{path,placement,color,opacity}, textStyle?:{size,color}, showLabel? }
+ *     - atomStyle:    { selector?, fillStyle?:{color}, borderStyle?:{color,width}, iconStyle?:{path,placement,color,opacity}, textStyle?:{size,color}, showLabel? }
  *     - atomColor:    { value, selector? }  (deprecated → atomStyle)
  *     - edgeStyle:    { field, selector?, filter?, lineStyle?:{color,pattern,weight,highlight}, textStyle?:{size,color}, showLabel?, hidden? }
  *     - edgeColor:    { value, field, selector?, filter?, style?, weight?, showLabel?, hidden?, highlight? }  (deprecated → edgeStyle)
@@ -39,7 +39,6 @@
  */
 
 import type { Diagnostic, FieldSpec, ItemDefinition, ItemKind } from './types';
-import { getBundledIconNames } from '../../layout/icon-registry';
 
 // Default starting values carried over from the retired NoCodeView editor
 // (its constants module is gone; these are now the canonical copies).
@@ -692,7 +691,6 @@ const atomStyle: ItemDefinition = {
   description: 'Style matching atoms — fill, border, icon, and label.',
   fields: [
     { key: 'selector', kind: 'selector', label: 'Selector', selectorArity: 'unary' },
-    { key: 'shape', kind: 'enum', options: getBundledIconNames(), label: 'Shape', help: 'Draw any bundled icon with a transparent box.' },
     { key: 'fillStyle', kind: 'group', label: 'Fill style', children: FILL_STYLE_FIELDS },
     { key: 'borderStyle', kind: 'group', label: 'Border style', children: BORDER_STYLE_FIELDS },
     { key: 'iconStyle', kind: 'group', label: 'Icon style', children: ICON_STYLE_FIELDS },

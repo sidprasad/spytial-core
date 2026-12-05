@@ -43,7 +43,6 @@ import type {
   LanguageItem,
   LanguageManifest,
 } from './types';
-import { getBundledIconNames } from '../layout/icon-registry';
 
 /**
  * The date the spec language last changed, as `YYYY-MM-DD`.
@@ -599,13 +598,6 @@ const ATOM_STYLE: LanguageItem = {
       arity: 'unary',
       accepts: onlyUnary('The atoms this rule styles.'),
       description: 'Which atoms to style. Omit to style every atom.',
-    },
-    {
-      name: 'shape',
-      type: 'enum',
-      values: getBundledIconNames(),
-      enforcement: 'value-ignored',
-      description: 'Use any bundled icon as a full-size glyph with a transparent box fill and border.',
     },
     blockField('fillStyle', "The node's interior fill."),
     blockField('borderStyle', "The node's outline."),
