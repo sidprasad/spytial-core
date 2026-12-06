@@ -1,7 +1,7 @@
 import type { RoutingModeDefinition } from './types';
 
 /**
- * Registry of routing modes. Built-ins ('taut', 'grid') are registered by
+ * Registry of routing modes. Built-ins ('default', 'taut', 'grid') are registered by
  * routing/index.ts; opt-in routers shipped as separate package entries
  * register themselves on import.
  *

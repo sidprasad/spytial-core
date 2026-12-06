@@ -2,7 +2,8 @@
  * Pluggable edge-routing layer for the WebCola renderer.
  *
  * Importing this module registers the built-in routing modes:
- *   - 'taut' (default): obstacle-avoiding corner-visibility shortest path
+ *   - 'default': batch refinement of the first settled set of routes.
+ *   - 'taut': obstacle-avoiding corner-visibility shortest path
  *     with fillet smoothing, via the standard pipeline.
  *   - 'grid': orthogonal routing via the bespoke GridRouter pipeline.
  *
@@ -12,6 +13,7 @@
  */
 import { registerRoutingMode } from './registry';
 import { TautRouter } from './taut-router';
+import { BatchRouter } from './batch-router';
 
 export * from './types';
 export * from './registry';
@@ -25,6 +27,13 @@ export * from './label-placement';
 export * from './taut-router';
 export * from './grid-helpers';
 export * from './port-sides';
+
+registerRoutingMode({
+  id: 'default',
+  label: 'Automatic',
+  pipeline: 'standard',
+  createRouter: () => new BatchRouter(),
+});
 
 registerRoutingMode({
   id: 'taut',

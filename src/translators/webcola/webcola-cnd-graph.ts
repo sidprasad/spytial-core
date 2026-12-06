@@ -30,6 +30,7 @@ import {
   type EdgeRouter as SpytialEdgeRouter,
   type RouterHost,
   type RoutingModeDefinition,
+  type RoutingPhase,
   choosePortSides,
   getRoutingMode,
   listRoutingModes,
@@ -1020,20 +1021,19 @@ export class WebColaCnDGraph extends HTMLElementBase {
 
   /**
    * Resolves the layoutFormat attribute to a registered routing mode id.
-   * Taut is the default: unset, 'default', and 'taut' all resolve to 'taut'.
-   * Anything not in the registry warns once and falls back to taut — with a
+   * An unset attribute selects automatic first-render routing.
+   * Anything not in the registry warns once and falls back to taut, with a
    * dedicated removal message for 'legacy' (the removed multi-router curved
    * path).
    */
   private get routingMode(): string {
-    const format = this.layoutFormat;
-    if (!format || format === 'default') return 'taut';
+    const format = this.layoutFormat || 'default';
     if (getRoutingMode(format)) return format;
     if (!this.warnedRoutingModeFallbacks.has(format)) {
       this.warnedRoutingModeFallbacks.add(format);
       console.warn(format === 'legacy'
         ? '[spytial] layoutFormat="legacy" has been removed; edges now route as "taut". ' +
-          'Remove the layoutFormat attribute (taut is the default) to silence this warning.'
+          'Set layoutFormat="taut" to keep that routing mode.'
         : `[spytial] Unknown layoutFormat "${format}" — no such routing mode is registered. ` +
           'Falling back to "taut". (Opt-in routers must be imported before they can be selected.)'
       );
@@ -1086,6 +1086,8 @@ export class WebColaCnDGraph extends HTMLElementBase {
       fanParallel: (edge, route, scale) => this.handleMultipleEdgeRouting(edge, route, scale),
       routerEdges: () =>
         ((this.currentLayout?.links ?? []) as any[]).filter(e => this.isRouterEdge(e)),
+      visibleEdges: () =>
+        ((this.currentLayout?.links ?? []) as any[]).filter(e => !this.isAlignmentEdge(e)),
       routes: this.computedRoutes,
     };
   }
@@ -1760,7 +1762,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
         this.gridify(10, 25, 10);
       } else {
         // Apply standard-pipeline routing
-        this.routeEdges();
+        this.routeEdges('initial');
       }
       
       // Dispatch event for external listeners
@@ -2892,6 +2894,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
           // Teardown race: bail if clear()/dispose() nulled the selections.
           if (!this.currentLayout || !this.svgNodes) return;
 
+          const routingPhase: RoutingPhase = isInitialSolve ? 'initial' : 'interactive';
           if (isInitialSolve) {
             // Preferred distances help the initial arrangement, but are not
             // constraints on user edits. Drop all soft distance weights,
@@ -2928,7 +2931,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
             this.hideEnteringElements();
 
             // Animate continuing nodes from old → new positions.
-            this.animateMorphSlide();
+            this.animateMorphSlide(routingPhase);
           } else {
             // Non-morph: unhide container, apply final positions, route.
             if (this.container) {
@@ -2939,7 +2942,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
               this.gridify(10, 25, 10);
             } else {
               this.updatePositions();
-              this.routeEdges();
+              this.routeEdges(routingPhase);
             }
           }
 
@@ -3439,7 +3442,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
    *  4. When done, restore exact final positions and re-run `routeEdges()`
    *     for clean edge paths.
    */
-  private animateMorphSlide(): void {
+  private animateMorphSlide(routingPhase: RoutingPhase): void {
     const oldPositions = this.morphOldPositions;
     if (!oldPositions || oldPositions.size === 0 || !this.currentLayout?.nodes) {
       this.morphOldPositions = null;
@@ -3448,10 +3451,15 @@ export class WebColaCnDGraph extends HTMLElementBase {
 
     const nodes = this.currentLayout.nodes as any[];
     const duration = this.morphSlideDurationMs;
+    const finish = () => {
+      if (!this.useGridPipeline) this.routeEdges(routingPhase);
+      this.applyMorphEnterTransition();
+      this.morphOldPositions = null;
+    };
 
     // If speed is effectively 0, skip animation entirely.
     if (duration <= 0) {
-      this.morphOldPositions = null;
+      finish();
       return;
     }
 
@@ -3474,7 +3482,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
     }
 
     if (continuingNodes.length === 0) {
-      this.morphOldPositions = null;
+      finish();
       return;
     }
 
@@ -3519,17 +3527,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
         }
         this.updatePositions();
 
-        // Re-run advanced edge routing now that nodes are at final positions.
-        // The grid pipeline re-routes via gridify elsewhere; every other mode
-        // re-routes here.
-        if (!this.useGridPipeline) {
-          this.routeEdges();
-        }
-
-        // Now that the slide is done, reveal entering nodes/edges.
-        this.applyMorphEnterTransition();
-
-        this.morphOldPositions = null;
+        finish();
       }
     });
   }
@@ -5553,7 +5551,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
    * Implements sophisticated routing for multiple edges between nodes, self-loops,
    * and group edges with proper collision detection and label positioning.
    */
-  private routeEdges(): void {
+  private routeEdges(phase: RoutingPhase = 'interactive'): void {
     try {
       // Force-recompute bounds using visual dimensions (visualWidth/visualHeight) before
       // routing. After layout converges, WebCola has set node.bounds to the inflated
@@ -5586,10 +5584,8 @@ export class WebColaCnDGraph extends HTMLElementBase {
       // Compute routes for all edges (stored in computedRoutes map)
       this.computeAllRoutes();
 
-      // Router post-pass (taut: corridor separation — near-parallel overlaps;
-      // crossings are already minimized by shortest-path routing and
-      // port-angle ordering).
-      this.edgeRouter.finalize?.(this.routerHost());
+      // Finalize the batch against the settled positions before painting paths and labels.
+      this.edgeRouter.finalize?.(this.routerHost(), phase);
 
       // Apply computed routes to SVG
       this.applyRoutesToSVG();
@@ -6279,7 +6275,7 @@ export class WebColaCnDGraph extends HTMLElementBase {
    */
   private computeSingleRoute(edgeData: any): Array<{ x: number; y: number }> | null {
     // Common case: a plain node-to-node edge goes to the active pluggable
-    // router (taut by default — see ./routing).
+    // router (see ./routing).
     if (this.isRouterEdge(edgeData)) {
       return this.edgeRouter.routeEdge(edgeData, this.routerHost());
     }

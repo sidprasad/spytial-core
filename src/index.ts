@@ -75,6 +75,7 @@ export {
   getRoutingMode,
   listRoutingModes,
   type RoutingModeDefinition,
+  type RoutingPhase,
   type RoutingPipeline,
   type EdgeRouter,
   type RouterHost,

@@ -70,27 +70,36 @@ export const CROSSING_OPTIMIZATION_EDGE_THRESHOLD = 50;
  */
 export const MAX_CROSSING_OPTIMIZATION_BUDGET_MS = 30;
 
+/** Optional costs and detour corners for rerouting against other connectors. */
+interface RouteTraffic {
+  segmentPenalty(a: Point, b: Point): number;
+  detours: ReadonlySet<ObstacleRect>;
+  lengthWeight?: number;
+  bendPenalty?: number;
+}
+
 /**
  * Routes a taut, obstacle-avoiding polyline from src to tgt.
  *
- *   1. If the straight src→tgt segment is clear → [src, tgt].
+ *   1. If the straight src→tgt segment is clear and has no traffic penalty,
+ *      return [src, tgt].
  *   2. Otherwise build a corner-visibility graph over the inflated obstacle
  *      corners (+ perpendicular exit stubs) and return the shortest path
- *      (Dijkstra). The result hugs corners, so it never snakes and never
- *      crosses an obstacle by construction.
+ *      (Dijkstra), charging for length, bends, and any supplied traffic.
  *
- * The edge's own source/target are NOT in `obstacles`, so their perimeters
- * never block. Pure (no component state) for straightforward unit testing.
+ * Ordinary routing excludes the source and target from the padded obstacles.
+ * Batch refinement also protects the visible interiors of the endpoint boxes.
  */
 export function routeTautPolyline(
   src: PortAttachment,
   tgt: PortAttachment,
-  obstacles: ObstacleRect[]
+  obstacles: ObstacleRect[],
+  traffic?: RouteTraffic
 ): Point[] {
   const S = src.point, T = tgt.point;
 
   // (1) Straight test against all obstacles.
-  if (!anyObstacleBlocks(S, T, obstacles, -1, -1)) {
+  if (!anyObstacleBlocks(S, T, obstacles, -1, -1) && !traffic?.segmentPenalty(S, T)) {
     return [{ x: S.x, y: S.y }, { x: T.x, y: T.y }];
   }
 
@@ -102,8 +111,9 @@ export function routeTautPolyline(
   const bbMinY = Math.min(S.y, T.y) - pad, bbMaxY = Math.max(S.y, T.y) + pad;
   const cand: ObstacleRect[] = [];
   for (const o of obstacles) {
-    if (o.maxX < bbMinX || o.minX > bbMaxX || o.maxY < bbMinY || o.minY > bbMaxY) continue;
-    cand.push(o);
+    const nearby = o.maxX >= bbMinX && o.minX <= bbMaxX && o.maxY >= bbMinY && o.minY <= bbMaxY;
+    // A crossing connector's ends can lie well outside the original corridor.
+    if (nearby || traffic?.detours.has(o)) cand.push(o);
   }
   if (cand.length === 0 || cand.length > MAX_ROUTER_OBSTACLES) {
     return lBendFallback(S, T, obstacles);
@@ -159,9 +169,10 @@ export function routeTautPolyline(
 
   // Dijkstra over the (dense) visibility graph. Every intermediate vertex on
   // a path is an obstacle corner the route bends around, so each is charged
-  // TAUT_BEND_PENALTY_PX on top of Euclidean length — between near-equal
-  // candidates, the path with fewer corners wins (no staircase ties).
-  const bendPenalty = TAUT_BEND_PENALTY_PX;
+  // a bend penalty on top of travel distance. Batch routing supplies the same
+  // distance and bend costs it uses to evaluate a replacement after search.
+  const bendPenalty = traffic?.bendPenalty ?? TAUT_BEND_PENALTY_PX;
+  const lengthWeight = traffic?.lengthWeight ?? 1;
   const dist = new Array(n).fill(Infinity);
   const prev = new Array(n).fill(-1);
   const done = new Array(n).fill(false);
@@ -174,7 +185,8 @@ export function routeTautPolyline(
     for (let v = 0; v < n; v++) {
       if (done[v] || v === u || !visible(verts[u], verts[v])) continue;
       const dx = verts[u].x - verts[v].x, dy = verts[u].y - verts[v].y;
-      const w = Math.sqrt(dx * dx + dy * dy) + (v === END ? 0 : bendPenalty);
+      const w = Math.sqrt(dx * dx + dy * dy) * lengthWeight + (v === END ? 0 : bendPenalty)
+        + (traffic?.segmentPenalty(verts[u], verts[v]) ?? 0);
       if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
     }
   }
