@@ -1,4 +1,4 @@
-import { LayoutNode, LayoutGroup, LayoutConstraint, isLeftConstraint, isTopConstraint, isAlignmentConstraint, isBoundingBoxConstraint, isGroupBoundaryConstraint, TopConstraint, LeftConstraint, AlignmentConstraint, BoundingBoxConstraint, GroupBoundaryConstraint, ImplicitConstraint } from './interfaces';
+import { isChoiceRequirement, LayoutNode, LayoutGroup, LayoutConstraint, isLeftConstraint, isTopConstraint, isAlignmentConstraint, isBoundingBoxConstraint, isGroupBoundaryConstraint, TopConstraint, LeftConstraint, AlignmentConstraint, BoundingBoxConstraint, GroupBoundaryConstraint, ImplicitConstraint } from './interfaces';
 import { RelativeOrientationConstraint, CyclicOrientationConstraint, AlignConstraint, GroupBySelector } from './layoutspec';
 import { getNodeAttributeLines } from './node-attribute-lines';
 
@@ -17,7 +17,7 @@ export interface ErrorMessages {
  */
 export interface ConstraintError  extends Error {
     /** Type of constraint error */
-    readonly type: 'group-overlap' | 'positional-conflict' | 'unknown-constraint' | 'hidden-node-conflict';
+    readonly type: 'group-overlap' | 'positional-conflict' | 'unknown-constraint' | 'hidden-node-conflict' | 'indeterminate';
 
     /** Human-readable error message */
     readonly message: string;
@@ -32,11 +32,20 @@ export function isGroupOverlapError(error: unknown): error is GroupOverlapError 
     return (error as GroupOverlapError).type === 'group-overlap';
 }
 
+/** No SAT/UNSAT verdict or certified recovery is available. */
+export class IndeterminateValidationError extends Error implements ConstraintError {
+    readonly type = 'indeterminate';
+    readonly name = 'IndeterminateValidationError';
+}
+
 export interface PositionalConstraintError extends ConstraintError {
     type: 'positional-conflict';
     conflictingConstraint: LayoutConstraint;
     conflictingSourceConstraint: SourceConstraint;
     minimalConflictingSet: Map<SourceConstraint, LayoutConstraint[]>;
+    /** The scored requirements, before selecting a joint witness. */
+    retainedRequirements?: LayoutConstraint[];
+    /** Concrete witness used to render the retained requirements. */
     maximalFeasibleSubset?: LayoutConstraint[];
     errorMessages?: ErrorMessages;
 }
@@ -150,7 +159,28 @@ export function formatNodeLabel(node: LayoutNode): string {
 }
 
 // TODO:
-export function orientationConstraintToString(constraint: LayoutConstraint) {
+export function orientationConstraintToString(constraint: LayoutConstraint): string {
+    if (isChoiceRequirement(constraint)) {
+        switch (constraint.kind) {
+            case 'outside-group':
+                return `${formatNodeLabel(constraint.node)} must be outside group "${escapeHtml(constraint.group.name)}"`;
+            case 'separate-groups':
+                return `Groups "${escapeHtml(constraint.groupA.name)}" and "${escapeHtml(constraint.groupB.name)}" must be disjoint`;
+            case 'never-group':
+                return constraint.empty
+                    ? 'Each selected group has a single member, or no node is left outside it, so it always forms a group'
+                    : 'At least one selected group must contain a non-member in its bounding box';
+            case 'cyclic-comparison': {
+                const axis = constraint.dimension === 'x' ? 'horizontal' : 'vertical';
+                const pair = `${formatNodeLabel(constraint.first)} and ${formatNodeLabel(constraint.second)}`;
+                const cycle = constraint.fragment.map(escapeHtml).join(', ');
+                return `The ${axis} comparison of ${pair} must agree with the shared rotation of (${cycle})`;
+            }
+            case 'alternatives':
+                if (!constraint.alternatives.length) return 'There are no admissible alternatives';
+                return constraint.alternatives.map(alt => '(' + alt.map(orientationConstraintToString).join(' and ') + ')').join(' or ');
+        }
+    }
     const nodeLabel = formatNodeLabel;
     // Negated source constraints use "can" instead of "must" —
     // they represent possibilities (alternatives) that couldn't be realized.
@@ -227,7 +257,7 @@ export interface IConstraintValidator {
     horizontallyAligned: LayoutNode[][];
     verticallyAligned: LayoutNode[][];
     validateConstraints(): ConstraintError | null;
-    validatePositionalConstraints(): PositionalConstraintError | null;
+    validatePositionalConstraints(): PositionalConstraintError | IndeterminateValidationError | null;
     validateGroupConstraints(): GroupOverlapError | null;
     dispose(): void;
 }

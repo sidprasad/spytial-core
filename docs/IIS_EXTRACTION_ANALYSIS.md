@@ -1,88 +1,94 @@
-# IIS Extraction Analysis
+# Positional conflicts and counterfactuals
 
-## Overview
-This document analyzes the correctness of the Irreducible Infeasible Set (IIS) extraction algorithm used in the constraint validator.
+An **irreducible infeasible subset** (IIS) explains one conflict. A
+**maximum feasible subset** determines which requirements to keep in the
+counterfactual. Both use the same set of positional requirements and the
+same feasibility test. See [the validator guide](qualitative-constraint-validator.md#10-positional-conflicts-and-maximum-feasible-subsets)
+for what counts as one requirement.
 
-## What is an IIS?
-An IIS is a minimal subset of constraints that is:
-1. **Infeasible**: The constraints cannot all be satisfied simultaneously
-2. **Irreducible**: Removing any single constraint makes the set satisfiable
+## What makes a subset feasible?
 
-## The Deletion-Based Algorithm
+A subset is feasible if **some joint choice** of alternatives satisfies it.
+Each check starts with fresh graphs and the original alternatives. Deleting
+one requirement can make a previously pruned alternative feasible. Generating
+group constraints again would silently reintroduce deleted exclusions.
 
-The current implementation uses a deletion-based greedy algorithm:
+For example, suppose A is left of B, B is left of C, and A and B are in the
+same row. Group G contains A and C. The requirement that B lie outside G
+conflicts with those three facts. The two orders rule out the left and right
+sides. The alignment rules out the top and bottom.
 
+These four requirements form an IIS. Dropping the first order lets B move
+left of G. Dropping the second lets B move right. Dropping the alignment
+lets B move above or below. Dropping the exclusion lets B stay between
+A and C. A failure to put B on the left alone would explain only one choice.
+
+For a cyclic fragment, each retained comparison refers to **one shared
+rotation**. For a subset S of its comparisons, the solver checks
+
+```text
+exists rotation r. for every comparison c in S, c holds at r
 ```
-function findIIS(constraints):
-    workingSet = constraints
-    repeat:
-        changed = false
-        for each constraint c in workingSet:
-            if (workingSet \ {c}) is still infeasible:
-                remove c from workingSet
-                changed = true
-    until not changed
-    return workingSet
-```
 
-## Correctness Analysis
+[Projection](../src/layout/positional-requirements.ts) removes a comparison
+from every rotation together. Letting each pair pick a rotation independently
+would accept diagrams that no rotation realizes.
 
-### What the algorithm guarantees:
-✅ **Irreducibility**: The result is irreducible - no constraint can be removed without making the set satisfiable
-✅ **Conflict preservation**: The result is infeasible
-✅ **Duplicate-free**: After deduplication, no semantically identical constraints appear twice
-✅ **Polynomial time**: O(n²) complexity with n constraint satisfiability checks
+## Why the conflict is irreducible
 
-### What the algorithm does NOT guarantee:
-❌ **Global minimality**: May not find the SMALLEST possible IIS
+[QuickXplain](../src/layout/maximum-feasible-subset.ts) splits the candidate
+requirements into two halves. At each call, the background together with the
+candidates is infeasible. An infeasible background needs no candidates. With
+a feasible background and one remaining candidate, that candidate is necessary.
 
-### Example of Non-Global Minimality
+The recursive step first finds the necessary right-hand requirements with the
+entire left half present. It then finds the necessary left-hand requirements
+with only those right-hand requirements present. Feasibility is preserved
+under deletion, so each retained right-hand requirement remains necessary
+after shrinking the left. The result is infeasible and becomes feasible upon
+deleting any one member.
 
-Consider constraints:
-- A: x₁ < x₂
-- B: x₂ < x₃
-- C: x₃ < x₁  (creates cycle)
-- D: x₁ < x₃  (redundant via transitivity)
+Several IISes can have different sizes. For the orders A < B, B < C, C < A
+and A < C, the first three form one IIS. The last two form another. Either
+is a valid explanation.
 
-Possible minimal IIS results depending on deletion order:
-- {A, B, C} - size 3 ✅ (optimal)
-- {A, C, D} - size 3 ✅ (also minimal)
-- {B, C, D} - size 3 ✅ (also minimal)
+## Why the repair is maximum
 
-All are irreducible, but there could theoretically exist smaller IIS in more complex scenarios with multiple independent conflicts.
+Every feasible subset omits at least one member of every IIS. At each
+infeasible candidate the search tries removing each member of its conflict
+in turn. This leaves a path to every feasible repair within the deletion
+budget. The first successful budget minimizes the number of deletions.
 
-## Why This Approach is Acceptable
+Two lower bounds can skip budgets.
 
-1. **Practical Performance**: Finding the globally smallest IIS is NP-hard. The deletion-based approach runs in polynomial time.
+- Pairwise disjoint conflicts each require a distinct deletion.
+- For two cyclic fragments, fix their rotations and compare their orders on
+  each shared pair and axis. Each disagreement requires a deletion, and each
+  requirement participates in at most one such comparison. The smallest
+  count across all rotation combinations is a lower bound. The same argument
+  applies to a single fragment and fixed orders or alignments.
 
-2. **User-Facing Quality**: For error reporting, an irreducible set is sufficient - it shows users a concrete set of conflicting constraints without overwhelming them with redundant information.
+An IIS disjoint from **all** comparisons used to compute the rotation
+bound needs a separate deletion. The search adds one for each such IIS in
+the disjoint family and takes the larger of this sum and the total number
+of disjoint IISes. Counting only the disagreements of one rotation would
+risk double counting a deletion when the rotation changes.
 
-3. **Determinism**: The IIS is fully deterministic — the same (input, spec) pair always produces the same IIS. This is enforced by sorting at every decision point: BFS successors are sorted lexicographically in `findPath`, alignment class roots and members are sorted before iteration, and the MFS greedy sort uses a stable tiebreaker by original index. See `tests/iis-determinism.test.ts` for coverage.
+A feasible repair that attains a lower bound is optimal. If a proposed
+repair still conflicts, the search tries extending it and keeps the full
+set as a starting point for other repairs. Exact repair can take
+exponentially many subset checks. Each check can itself require search.
 
-4. **Deduplication**: The addition of semantic deduplication (this PR) ensures no duplicate constraints appear, addressing the main user-facing issue.
+An incomplete feasibility check aborts diagnosis. The validator returns
+`indeterminate` without certifying an IIS or a maximum repair.
 
-## Test Coverage
+## Verification
 
-The implementation includes tests that verify:
-- IIS is irreducible (cannot remove any constraint)
-- IIS has no duplicate constraints
-- IIS correctly handles cycles
-- IIS correctly handles disjunctive constraints (grouping)
-- IIS is deterministic across repeated runs for all conflict types: ordering cycles, alignment-ordering within-class, cross-class alignment cycles, and CDCL UNSAT (`tests/iis-determinism.test.ts`)
-
-## Future Improvements
-
-If globally minimal IIS becomes important, consider:
-- QuickXplain algorithm for better minimality
-- Hitting set approaches for multiple conflicts
-- User-configurable tradeoff between minimality and performance
-
-## Conclusion
-
-The deletion-based algorithm provides **sufficient correctness** for the use case:
-- Finds an irreducible conflicting set
-- Runs in polynomial time
-- Produces understandable error messages
-- Now guarantees no duplicates (after this PR)
-
-While not globally minimal, the results are **locally minimal** and **good enough** for practical constraint debugging.
+- [Small finite systems](../tests/maximum-feasible-subset.test.ts) exhaust all
+  167 downward-closed families of subsets of four requirements containing
+  the empty set.
+- [Global conflict tests](../tests/global-positional-iis.test.ts) enumerate
+  subsets of a two-outsider problem and a triangle with independently
+  specified Z3 models. They also test rotation bounds and restart exhaustion.
+- [Presolve regressions](../tests/feasible-subset-activity-order.test.ts)
+  check that a deletion can reopen alternatives.

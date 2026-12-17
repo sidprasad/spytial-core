@@ -42,7 +42,7 @@ Find an assignment to all decision variables such that:
 3. All conjunctive constraints are satisfied.
 4. At least one alternative from each disjunctive constraint is satisfied.
 
-There is no optimization — the problem is **satisfiability** (SAT/UNSAT). Actual coordinate values are deferred to the numeric phase.
+The initial search checks **satisfiability**. A proved conflict triggers a separate optimization for the counterfactual. The numeric phase assigns coordinates.
 
 ---
 
@@ -113,7 +113,7 @@ When a conflict occurs at decision level 0 → **proved UNSAT**. No amount of di
 
 ### 3.4 Restarts (Luby Sequence)
 
-After `restartThreshold` conflicts in a search episode, the solver **restarts**: resets all assignments and graph state to the initial checkpoint, but **retains all learned clauses**. The threshold follows the **Luby sequence** (1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8, ...) × 32, which balances exploration breadth with search depth. Maximum 50 restarts before declaring UNSAT.
+After `restartThreshold` conflicts in a search episode, the solver **restarts**: resets all assignments and graph state to the initial checkpoint, but **retains all learned clauses**. The threshold follows the **Luby sequence** (1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8, ...) × 32, which balances exploration breadth with search depth. After 50 restarts, exhausting the final search episode yields `indeterminate`.
 
 ---
 
@@ -238,39 +238,40 @@ clause learning.
 
 ## 10. Positional conflicts and maximum feasible subsets
 
-Recovery fixes a representative branch of the original disjunctions. It tries
-the existing activity and entailment ordering, commits a compatible alternative
-when possible, and uses the first ranked alternative when every choice is blocked.
-The IIS and the counterfactual use this same conjunction. An empty disjunction
-has no branch. Its source is reported separately and recovery operates on the
-remaining positional requirements.
+An irreducible infeasible subset (IIS) contains requirements that cannot
+hold together under **any** choice of alternatives. Removing any one member
+makes that subset feasible. There can be several IISes, even of different
+sizes. The counterfactual retains a maximum number of requirements across
+all choices. It can change sides or rotations when a deletion permits it.
 
-One distinct positional requirement counts once. An alignment, a box outside
-a group on one side, and the separation of two groups each count once even if
-they compile to multiple graph edges. A selected never-group inclusion witness
-counts once as a conjunction of its visible relations after helper elimination.
-A selected cyclic rotation contributes its individual diagram-element relations.
-An explicitly requested ordering that was transitively implied during normal
-solving also counts. A repair can remove an edge of the path that implied it.
+### What counts as one requirement?
 
-The validator minimizes an infeasible prefix by deletion to obtain the reported
-IIS. To recover the diagram it searches in order of the number of requirements
-removed. Every feasible subset must omit some member of each conflict encountered.
-The first feasible result therefore retains a maximum number of requirements.
-Equal optima are resolved deterministically by search order. The API exposes the
-IIS as `minimalConflictingSet` and its branch's optimal subset (flattened for
-rendering) as `maximalFeasibleSubset`. The counterfactual layout records the
-omitted requirements in `relaxedConstraints`. Structural group-overlap errors
-have a separate diagnostic.
+| Construct | Unit of explanation and repair |
+| --- | --- |
+| Ordering or alignment | One distinct relation on an atom pair. A direction such as `directlyRight` contributes an ordering and an alignment. |
+| Positive group | One exclusion for each outsider handled individually. One separation for each pair of disjoint boxes handled together. |
+| Never-group | One inclusion requirement across the groups selected by the rule, including all its helper choices. |
+| Positive cyclic fragment | One comparison for each unordered atom pair and axis. All retained comparisons share a rotation. |
+| Other disjunction | One requirement to satisfy an entire alternative. A disjunction with zero alternatives is infeasible by itself. |
 
-For example, a horizontal row orders 0, 1, and 2, and a group selects 0 and 2.
-When the repair keeps the row, the rectangle spans both endpoints and contains
-1. The selected members are still 0 and 2. The position of 1 visibly violates
-the requirement that the rectangle contain exactly the selected members.
+An explicit ordering that was transitively implied during ordinary solving
+still counts. Removing part of the path that implied it can make it necessary.
+Helper nodes and implicit layout orders contribute no additional requirements.
 
-### Determinism
+### Reading the result
 
-Branch selection breaks activity ties by original disjunction index and
-entailment ties by alternative order. IIS extraction tries deletions in a fixed
-order. Recovery explores the members of each conflict in a fixed order, so the
-same input yields the same explanation and repair when several qualify.
+- `error.minimalConflictingSet` groups the IIS by source. A separation can
+  appear under both group rules. The layout lists it once in
+  `conflictingConstraints`.
+- `error.retainedRequirements` and `layout.relaxedConstraints` partition
+  the scored requirements. Use `isChoiceRequirement` to identify requirements
+  that leave a choice to the solver.
+- `error.maximalFeasibleSubset` and `layout.constraints` contain the concrete
+  witness used for rendering. One requirement can generate several terms.
+- If a search reaches its restart limit without a verdict, the validator
+  returns an `IndeterminateValidationError`. `LayoutInstance.generateLayout`
+  propagates this as an exception because there is no certified layout to draw.
+
+[Conflict extraction and repair](IIS_EXTRACTION_ANALYSIS.md) explains the
+search, its guarantees and its tests. Input order determines how the search
+breaks ties between valid results.

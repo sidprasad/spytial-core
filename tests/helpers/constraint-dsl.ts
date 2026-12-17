@@ -239,7 +239,7 @@ export function cloneLayout(layout: InstanceLayout): InstanceLayout {
         groups: layout.groups,
         disjunctiveConstraints: layout.disjunctiveConstraints
             ? layout.disjunctiveConstraints.map(d =>
-                new DisjunctiveConstraint(d.sourceConstraint, d.alternatives.map(a => [...a])))
+                new DisjunctiveConstraint(d.sourceConstraint, d.alternatives.map(a => [...a]), d.origin))
             : undefined,
     };
 }

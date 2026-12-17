@@ -6,8 +6,9 @@ import { parseLayoutSpec } from '../src/layout/layoutspec';
 import { LayoutInstance } from '../src/layout/layoutinstance';
 import { QualitativeConstraintValidator } from '../src/layout/qualitative-constraint-validator';
 import { isPositionalConstraintError } from '../src/layout/constraint-types';
-import { isBoundingBoxConstraint, isLeftConstraint } from '../src/layout/interfaces';
+import { isBoundingBoxConstraint, isChoiceRequirement, isLeftConstraint } from '../src/layout/interfaces';
 import { WebColaTranslator } from '../src/translators/webcola/webcolatranslator';
+import { constraintAdherence } from '../src/evaluation/consistency-metrics';
 import { runHeadlessLayout } from '../src/evaluation/headless-layout';
 import { describeConstraint, solve } from './helpers/constraint-dsl';
 import { maximumFeasibleSubset } from '../src/layout/maximum-feasible-subset';
@@ -29,7 +30,7 @@ function generate(specification: string, ids: string[]) {
     return {spec, data, ...new LayoutInstance(spec, evaluator).generateLayout(data)};
 }
 
-describe('maximum-cardinality counterfactuals on the reported branch', () => {
+describe('maximum-cardinality positional counterfactuals', () => {
     it('trades one early edge for two later edges and counts repeated facts once', () => {
         const result = recover('A <x B, A <x B, B <x C, C <x A, B <x D, D <x A');
         expect(result.kept).toEqual(['B <x C', 'C <x A', 'B <x D', 'D <x A']);
@@ -46,20 +47,26 @@ describe('maximum-cardinality counterfactuals on the reported branch', () => {
             ['A <x C', 'A <x D', 'B <x A', 'B <x C', 'D <x C']);
     });
 
-    it('keeps a compatible part of the reported alternative without borrowing from its sibling', () => {
-        const result = recover('A <x B, [B <x A & C <y D | B <x A & D <x C]');
-        expect(result.iis).toEqual(['A <x B', 'B <x A']);
-        expect(result.kept).toEqual(['A <x B', 'C <y D']);
+    it('relaxes a compound choice without retaining arbitrary parts of one alternative', () => {
+        const { error, layout, validator } = solve('A <x B, [B <x A & C <y D | B <x A & D <x C]');
+        if (!error || !isPositionalConstraintError(error)) throw new Error('expected a conflict');
+        const iis = [...error.minimalConflictingSet.values()].flat();
+        expect(iis).toEqual([layout.constraints[0], expect.objectContaining({
+            kind: 'alternatives', alternatives: layout.disjunctiveConstraints![0].alternatives,
+        })]);
+        expect(validator.layout.relaxedConstraints).toEqual([iis[1]]);
+        expect(validator.layout.constraints.map(describeConstraint)).toEqual(['A <x B']);
     });
 
-    it('drops the whole selected never-group witness together', () => {
+    it('drops a never-group as one requirement, regardless of the size of its witness', () => {
         const {spec, layout, error} = generate(`constraints:
   - orientation: {selector: "A->N + B->N", directions: [right]}
   - group: {selector: "A + B", hold: never}
 `, ['A', 'B', 'N']);
         expect(error?.type).toBe('positional-conflict');
         expect(layout.constraints.map(describeConstraint)).toEqual(['A <x N', 'B <x N']);
-        expect(layout.relaxedConstraints!.length).toBeGreaterThan(1);
+        expect(layout.relaxedConstraints).toHaveLength(1);
+        expect(layout.relaxedConstraints![0]).toMatchObject({kind: 'never-group'});
         expect(layout.relaxedConstraints!.every(c => c.sourceConstraint === spec.constraints.grouping.byselector[0])).toBe(true);
     });
 
@@ -86,7 +93,11 @@ describe('maximum-cardinality counterfactuals on the reported branch', () => {
         expect(error?.type).toBe('positional-conflict');
         expect(layout.groups[0].nodeIds).toEqual(['A', 'C']);
         expect(layout.relaxedConstraints).toHaveLength(1);
-        expect(layout.relaxedConstraints![0]).toMatchObject({group: {name: 'G'}, node: {id: 'B'}});
+        expect(layout.relaxedConstraints![0]).toMatchObject({kind: 'outside-group', group: {name: 'G'}, node: {id: 'B'}});
+        expect(layout.relaxedConstraints![0]).not.toHaveProperty('side');
+        expect(layout.conflictingConstraints).toHaveLength(4);
+        const translated = await new WebColaTranslator().translate(layout);
+        expect(new Set(translated.conflictingNodes.map(n => n.id))).toEqual(new Set(['A', 'B', 'C']));
         const rendered = await runHeadlessLayout(spec, data);
         const bounds = (id: string) => rendered.nodes.find(n => n.id === id)!.bounds!;
         const [a, b, c, x] = ['A', 'B', 'C', 'X'].map(bounds);
@@ -103,6 +114,26 @@ describe('maximum-cardinality counterfactuals on the reported branch', () => {
         expect(x.X).toBeLessThanOrEqual(hull.x);
     });
 
+    it('renders both outsiders beyond the box when dropping their shared alignment to A', async () => {
+        const {spec, data, layout} = generate(`constraints:
+  - orientation: {selector: "A->B + B->C + A->D + D->C", directions: [right]}
+  - align: {selector: "A->B + B->D", direction: horizontal}
+  - group: {selector: "A + C", name: G}
+`, ['A', 'B', 'C', 'D']);
+        expect(layout.relaxedConstraints!.map(describeConstraint)).toEqual(['A =y B']);
+        const rendered = await runHeadlessLayout(spec, data);
+        // Each order uses visual widths plus the specified gap and adaptive
+        // padding. The larger collision rectangles may overlap on X across rows.
+        expect(rendered.constraints.filter(isLeftConstraint)).toHaveLength(4);
+        expect(constraintAdherence(rendered.constraints, rendered.nodes, 1e-6)).toBe(1);
+        const [b, d] = ['B', 'D'].map(id => rendered.nodes.find(n => n.id === id)!.bounds!);
+        const box = rendered.groups[0].bounds!;
+        for (const outsider of [b, d]) {
+            expect(outsider.Y <= box.y || outsider.y >= box.Y).toBe(true);
+        }
+        expect(b.cy()).toBeCloseTo(d.cy());
+    });
+
     it('lets two group rectangles intersect when their selected separation is relaxed', async () => {
         const {layout, error, spec, data} = generate(`constraints:
   - group: {selector: "A + C", name: G}
@@ -111,7 +142,13 @@ describe('maximum-cardinality counterfactuals on the reported branch', () => {
 `, ['A', 'B', 'C', 'D']);
         expect(error?.type).toBe('positional-conflict');
         expect(layout.relaxedConstraints).toHaveLength(1);
-        expect(layout.relaxedConstraints![0]).toMatchObject({groupA: {name: 'G'}, groupB: {name: 'H'}});
+        expect(layout.relaxedConstraints![0]).toMatchObject({kind: 'separate-groups', groupA: {name: 'G'}, groupB: {name: 'H'}});
+        expect(layout.conflictingConstraints!.filter(isChoiceRequirement)).toHaveLength(1);
+        if (!error || !isPositionalConstraintError(error)) throw new Error('expected a positional conflict');
+        for (const source of spec.constraints.grouping.byselector) {
+            expect(error.minimalConflictingSet.get(source)).toContain(layout.relaxedConstraints![0]);
+        }
+        expect(layout.relaxedConstraints![0]).not.toHaveProperty('side');
         const rendered = await runHeadlessLayout(spec, data);
         const [g, h] = rendered.groups.map(group => group.bounds!);
         expect(g.overlapX(h)).toBeGreaterThan(0);
@@ -142,6 +179,45 @@ describe('maximum-cardinality counterfactuals on the reported branch', () => {
             const outsider = rendered.nodes.find(n => n.id === side.node.id)!;
             expect(hull.x - outsider.bounds!.X).toBeGreaterThanOrEqual(side.minDistance - 0.01);
         }
+    });
+
+    it('matches exhaustive search on every downward-closed four-requirement problem', () => {
+        // A nonempty downward-closed family is determined by its feasible
+        // subsets. Bit i of family says whether subset mask i is feasible.
+        const ids = [0, 1, 2, 3];
+        const masks = Array.from({ length: 16 }, (_, mask) => mask);
+        const subset = (mask: number) => ids.filter(i => mask & (1 << i));
+        const encode = (items: number[]) => items.reduce((mask, i) => mask | (1 << i), 0);
+        let checked = 0;
+        for (let family = 1; family < 2 ** 16; family += 2) {
+            const feasible = (mask: number) => !!(family & (1 << mask));
+            if (masks.some(m => feasible(m) && ids.some(i => !feasible(m & ~(1 << i))))) continue;
+            checked++;
+            const oracle = (items: number[]) => feasible(encode(items)) ? -1 : items.length - 1;
+            const maximum = (support: number) =>
+                Math.max(...masks.filter(feasible).map(m => subset(m & support).length));
+            const optimum = maximum(15);
+            const { kept, iis } = maximumFeasibleSubset(4, oracle);
+            expect(feasible(encode(kept))).toBe(true);
+            expect(kept).toHaveLength(optimum);
+            // Try a bound on each infeasible part of this system. Even a
+            // poor proposal (delete the first k) must leave an optimal path.
+            for (const mask of masks.filter(m => !feasible(m))) {
+                const support = subset(mask);
+                const minimum = support.length - maximum(mask);
+                const result = maximumFeasibleSubset(4, oracle, {
+                    minimum, support: new Set(support), omissions: [new Set(support.slice(0, minimum))],
+                });
+                expect(feasible(encode(result.kept))).toBe(true);
+                expect(result.kept).toHaveLength(optimum);
+            }
+            if (feasible(15)) expect(iis).toEqual([]);
+            else {
+                expect(feasible(encode(iis))).toBe(false);
+                for (const i of iis) expect(feasible(encode(iis) ^ (1 << i))).toBe(true);
+            }
+        }
+        expect(checked).toBe(167);
     });
 
     it('does not search the smaller budgets when the conflicts are independent', () => {
