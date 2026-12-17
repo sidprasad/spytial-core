@@ -282,12 +282,32 @@ export interface GroupBoundaryConstraint extends LayoutConstraint {
 }
 
 export function isGroupBoundaryConstraint(constraint: LayoutConstraint): constraint is GroupBoundaryConstraint {
-    return (constraint as GroupBoundaryConstraint).groupA !== undefined && 
+    return (constraint as GroupBoundaryConstraint).side !== undefined &&
+           (constraint as GroupBoundaryConstraint).groupA !== undefined &&
            (constraint as GroupBoundaryConstraint).groupB !== undefined;
 }
 
 /** Identity of a diagram-element requirement, independent of its authoring rule. */
 export function diagramConstraintKey(c: LayoutConstraint): string {
+    if (isChoiceRequirement(c)) {
+        switch (c.kind) {
+            case 'outside-group': return JSON.stringify([c.kind, c.group.name, c.node.id, c.minDistance]);
+            case 'separate-groups': return JSON.stringify([c.kind, [c.groupA.name, c.groupB.name].sort(), c.minDistance]);
+            case 'never-group': return JSON.stringify([c.kind, c.groups.map(g => g.name).sort()]);
+            case 'cyclic-comparison': {
+                // A directed fragment can start at any of its distinct atoms.
+                const f = c.fragment;
+                const start = f.reduce((best, id, i) => id < f[best] ? i : best, 0);
+                const cycle = [...f.slice(start), ...f.slice(0, start)];
+                return JSON.stringify([c.kind, cycle, c.dimension, c.first.id, c.second.id]);
+            }
+            case 'alternatives': {
+                const terms = c.alternatives.map(alt => [...new Set(alt.map(diagramConstraintKey))].sort());
+                if (terms.length && terms.every(t => t.length === 1 && t[0] === terms[0][0])) return terms[0][0];
+                return JSON.stringify([c.kind, ...new Set(terms.map(t => JSON.stringify(t)).sort())]);
+            }
+        }
+    }
     if (isLeftConstraint(c)) return JSON.stringify(['left', c.left.id, c.right.id, c.minDistance]);
     if (isTopConstraint(c)) return JSON.stringify(['top', c.top.id, c.bottom.id, c.minDistance]);
     if (isAlignmentConstraint(c)) return JSON.stringify(['align', c.axis, ...[c.node1.id, c.node2.id].sort()]);
@@ -296,13 +316,31 @@ export function diagramConstraintKey(c: LayoutConstraint): string {
     return JSON.stringify(c);
 }
 
+/** A group requirement before choosing a side or an inclusion witness. */
+export type GroupRequirement =
+    | { kind: 'outside-group'; group: LayoutGroup; node: LayoutNode; minDistance: number }
+    | { kind: 'separate-groups'; groupA: LayoutGroup; groupB: LayoutGroup; minDistance: number }
+    | { kind: 'never-group'; groups: LayoutGroup[]; empty: boolean };
+
+/** An unresolved requirement in a positional diagnosis. All comparisons
+ * for one fragment use the same index in their respective rotations arrays. */
+export type ChoiceRequirement = LayoutConstraint & (GroupRequirement
+    | { kind: 'cyclic-comparison'; fragment: readonly string[]; dimension: 'x' | 'y';
+        first: LayoutNode; second: LayoutNode; rotations: LayoutConstraint[] }
+    | { kind: 'alternatives'; alternatives: LayoutConstraint[][] });
+
+export function isChoiceRequirement(c: LayoutConstraint): c is ChoiceRequirement {
+    return 'kind' in c && (c.kind === 'outside-group' || c.kind === 'separate-groups'
+        || c.kind === 'never-group' || c.kind === 'cyclic-comparison' || c.kind === 'alternatives');
+}
+
 export interface InstanceLayout {
     nodes: LayoutNode[];
     edges: LayoutEdge[];
     constraints: LayoutConstraint[]; // Conjunctive constraints that must always be satisfied
     groups: LayoutGroup[];
     conflictingConstraints?: LayoutConstraint[];
-    /** Selected branch requirements omitted from the positional counterfactual, flattened for display. */
+    /** Requirements omitted from the counterfactual, before any choice of sides or rotations. */
     relaxedConstraints?: LayoutConstraint[];
     overlappingNodes?: LayoutNode[]; // IDs of overlapping nodes
     /**
@@ -383,7 +421,11 @@ export class DisjunctiveConstraint {
      */
     constructor(
         public sourceConstraint:  CyclicOrientationConstraint | GroupBySelector | ImplicitConstraint | AlignConstraint | RelativeOrientationConstraint,
-        public alternatives: LayoutConstraint[][]
+        public alternatives: LayoutConstraint[][],
+        /** Set by the generator before presolve. Several encoding disjunctions
+         * can implement one group requirement. A positive cycle has one
+         * disjunction with a common rotation for all of its comparisons. */
+        public readonly origin?: GroupRequirement | { kind: 'cycle'; fragment: readonly string[] }
     ) {}
 
     /**

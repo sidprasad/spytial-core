@@ -1,3 +1,4 @@
+import { positionalRequirements, rotationBound } from './positional-requirements';
 import { maximumFeasibleSubset } from './maximum-feasible-subset';
 /**
  * QualitativeConstraintValidator — merged best-of-both constraint validator.
@@ -30,7 +31,7 @@ import { maximumFeasibleSubset } from './maximum-feasible-subset';
 
 import {
     DisjunctiveConstraint,
-    diagramConstraintKey,
+    isChoiceRequirement,
     InstanceLayout,
     LayoutNode,
     LayoutEdge,
@@ -49,13 +50,11 @@ import {
     ImplicitConstraint,
 } from './interfaces';
 
-import {
-    RelativeOrientationConstraint,
-    GroupBySelector,
-} from './layoutspec';
+import { RelativeOrientationConstraint } from './layoutspec';
 
 import {
     type ConstraintError,
+    IndeterminateValidationError,
     type SourceConstraint,
     type IConstraintValidator,
     orientationConstraintToString,
@@ -108,7 +107,7 @@ let nextGraphStamp = 1;
  *   - Edge weights: actual minDistance values instead of uniform gap
  *   - Edge provenance: maps each edge back to the LayoutConstraint that created it,
  *     enabling direct conflict explanation without linear scans
- *   - findCyclePath: returns the edges forming a path (for IIS extraction)
+ *   - findPath: returns the edges forming a path for conflict analysis
  */
 class DifferenceConstraintGraph {
     /** Forward adjacency: node → Map<successor, weight> */
@@ -1161,8 +1160,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
     // ─── Search state ───
     private addedConstraints: LayoutConstraint[] = [];
     private allDisjunctions: DisjunctiveConstraint[] = [];
-    /** Snapshot of allDisjunctions before presolve modifies it. Used by
-     *  diagnostic branch selection to see all original alternatives. */
+    /** Subset queries start with every alternative, including ones presolve pruned. */
     private originalDisjunctions: DisjunctiveConstraint[] = [];
 
     // ─── CDCL state ───
@@ -1185,7 +1183,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
     private activityDecay: number = 0.95;
     private conflictCount: number = 0;
     private restartThreshold: number = 32;
-    private emptyDisjunctionError: PositionalConstraintError | null = null;
+    private hasEmptyDisjunction = false;
     /**
      * Alternatives to try only when the others of their disjunction do not
      * fit (a never-group's aligned pairings). Keyed by the alternative array,
@@ -1290,7 +1288,17 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         return this.validateGroupConstraints() || this.validatePositionalConstraints();
     }
 
-    public validatePositionalConstraints(): PositionalConstraintError | null {
+    public validatePositionalConstraints(): PositionalConstraintError | IndeterminateValidationError | null {
+        try {
+            return this.solvePositionalConstraints();
+        } catch (error) {
+            if (!(error instanceof IndeterminateValidationError)) throw error;
+            this.resetModalQueryState();
+            return error;
+        }
+    }
+
+    private solvePositionalConstraints(): PositionalConstraintError | null {
         // Any modal state belongs to a previous run over a possibly different
         // constraint set — drop it before this one can be observed. Without
         // this, a re-validation serves the earlier run's facts: modalStateBuilt
@@ -1299,11 +1307,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         this.resetModalQueryState();
 
         // Phase 1: Add conjunctive constraints — stop on first error but don't return yet
-        let phase1Failed = false;
-        for (const constraint of this.orientationConstraints) {
-            const error = this.addConjunctiveConstraint(constraint);
-            if (error) { phase1Failed = true; break; }
-        }
+        const phase1Failed = this.orientationConstraints.some(c => !this.addConjunctiveConstraint(c));
 
         // Phase 2: Always collect group bounding box disjunctions
         // (safe — only creates DisjunctiveConstraints + ensureNode, no addEdge)
@@ -1314,9 +1318,9 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         // Save before presolve modifies allDisjunctions (removes resolved, prunes alternatives)
         this.originalDisjunctions = [...this.allDisjunctions];
 
-        // Diagnose the selected conjunction even when failure preceded disjunctive search.
+        // A conjunctive conflict may coexist with other conflicts among the choices.
         if (phase1Failed) {
-            return this.enforceMaximalFeasibleSubset(this.recoverBranch(this.selectDiagnosticBranch()));
+            return this.recoverPositionalConflict();
         }
 
         const constraintsBeforeDisjunctions = this.addedConstraints.length;
@@ -1325,8 +1329,8 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         this.presolveDisjunctions();
 
         // Phase 4b: Handle truly empty disjunctions (no alternatives at all)
-        if (this.emptyDisjunctionError) {
-            return this.enforceMaximalFeasibleSubset(this.recoverBranch(this.selectDiagnosticBranch()));
+        if (this.hasEmptyDisjunction) {
+            return this.recoverPositionalConflict();
         }
 
         // Snapshot graphs after conjunctive + presolve (before CDCL commits disjunctive choices).
@@ -1339,7 +1343,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         if (this.allDisjunctions.length > 0) {
             const result = this.solveCDCL();
             if (!result.satisfiable) {
-                return this.enforceMaximalFeasibleSubset(this.recoverBranch(this.selectDiagnosticBranch()));
+                return this.recoverPositionalConflict();
             }
         }
 
@@ -1365,12 +1369,12 @@ class QualitativeConstraintValidator implements IConstraintValidator {
 
         // Phase 7: Node overlap detection
         if (this.hasOverlappingAlignedNodes()) {
-            return this.enforceMaximalFeasibleSubset(this.recoverBranch(this.layout.constraints));
+            return this.recoverPositionalConflict();
         }
 
         this.layout.constraints = this.layout.constraints.concat(implicitConstraints);
-        // Only now may modal queries build their state: every error path above
-        // routes through enforceMaximalFeasibleSubset, which REPLACES
+        // Only now may modal queries build their state: positional conflicts
+        // route through enforceMaximalFeasibleSubset, which replaces
         // layout.constraints with the feasible subset — so the must-graph
         // snapshots taken at Phase 4b would describe a constraint system the
         // layout no longer has. See ensureModalQueryState.
@@ -1391,9 +1395,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
             error.maximalFeasibleSubset = this.withoutProxyNodes(error.maximalFeasibleSubset);
             this.layout.constraints = error.maximalFeasibleSubset;
         }
-        // Every error return in validatePositionalConstraints funnels through
-        // here, so this is the one place that has to drop modal state. The
-        // must-graphs are snapshotted at Phase 4b (before CDCL), so a later
+        // The must-graphs are snapshotted before CDCL, so a later
         // failure would otherwise leave them describing a constraint system
         // this method just replaced on the layout. Note the readers disagree on
         // what they consult — getCannot/getCannotAligned read the must-graphs
@@ -1403,53 +1405,65 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         return error;
     }
 
-    /** One scored requirement may need several inequalities. A selected never-group
-     * witness is indivisible; solver-only helper nodes disappear before counting. */
-    private recoverBranch(selected: LayoutConstraint[]): PositionalConstraintError {
-        const branch = this.withoutProxyNodes([...selected, ...this.impliedOrderings]);
-        const witnesses = new Map<SourceConstraint, LayoutConstraint[]>();
-        const requirements: LayoutConstraint[][] = [];
-        for (const c of branch) {
-            if (QualitativeConstraintValidator.isNegatedGroupSource(c.sourceConstraint)) {
-                let witness = witnesses.get(c.sourceConstraint);
-                if (!witness) {
-                    witness = [];
-                    witnesses.set(c.sourceConstraint, witness);
-                    requirements.push(witness);
-                }
-                witness.push(c);
-            } else {
-                requirements.push([c]);
+    /**
+     * A subset is feasible if some joint choice works. Run the ordinary
+     * presolve and search with fresh graphs and clauses, without generating
+     * group obligations again, computing modal state or invoking recovery.
+     */
+    private checkSubset(constraints: LayoutConstraint[], choices: DisjunctiveConstraint[]) {
+        const trial = new QualitativeConstraintValidator({
+            nodes: this.nodes, edges: [], groups: [], constraints,
+        });
+        for (const [i, c] of constraints.entries()) {
+            if (!trial.addConjunctiveConstraint(c)) return { failed: i };
+        }
+        if (choices.length) {
+            trial.fallbackAlternatives = this.fallbackAlternatives;
+            trial.allDisjunctions = choices;
+            trial.presolveDisjunctions();
+            if (trial.hasEmptyDisjunction || !trial.solveCDCL().satisfiable) {
+                return { failed: null };
             }
         }
+        return { witness: trial.addedConstraints };
+    }
 
-        // Different source rules can emit the same positional requirement.
-        const unique = new Map<string, LayoutConstraint[]>();
-        for (const unit of requirements) {
-            const key = JSON.stringify([...new Set(unit.map(diagramConstraintKey))].sort());
-            if (!unique.has(key)) unique.set(key, unit);
-        }
-        const units = [...unique.values()];
-        const firstFailure = (subset: number[]): number => {
-            const [h, v] = this.freshRecoveryGraphs();
-            return subset.findIndex(i => units[i].some(c =>
-                !QualitativeConstraintValidator.addEdgeToGraphsExpanded(c, h, v)));
+    private recoverPositionalConflict(): PositionalConstraintError {
+        const { units, project } = positionalRequirements(
+            [...this.orientationConstraints, ...this.impliedOrderings], this.originalDisjunctions);
+        const check = (ids: number[]) => {
+            const { constraints, disjunctiveConstraints } = project(ids);
+            return this.checkSubset(constraints, disjunctiveConstraints);
         };
-        const { kept, iis } = maximumFeasibleSubset(units.length, firstFailure);
-        const feasible = kept.flatMap(i => units[i]);
+        const memo = new Map<string, number>();
+        const failedPrefix = (ids: number[]): number => {
+            const key = ids.join(',');
+            const cached = memo.get(key);
+            if (cached !== undefined) return cached;
+            const result = check(ids);
+            // Fixed requirements precede all choices. A failure in that
+            // prefix needs no disjunctions. Otherwise use the entire subset.
+            const failed = result.witness ? -1 : result.failed ?? ids.length - 1;
+            memo.set(key, failed);
+            return failed;
+        };
+        const { kept, iis } = maximumFeasibleSubset(units.length, failedPrefix, rotationBound(units));
+        if (!iis.length) throw new IndeterminateValidationError('Could not reproduce the positional conflict');
+        const { witness } = check(kept);
+        if (!witness) throw new IndeterminateValidationError('Could not reproduce the feasible subset');
+
         const retained = new Set(kept);
-        this.layout.relaxedConstraints = units.flatMap((unit, i) => retained.has(i) ? [] : unit);
-        const empty = this.originalDisjunctions.find(d => d.alternatives.length === 0);
-        if (empty) {
-            const error = this.buildDisjunctiveError(empty);
-            error.maximalFeasibleSubset = feasible;
-            return error;
-        }
+        this.layout.relaxedConstraints = units.filter((_, i) => !retained.has(i));
         const bySource = new Map<SourceConstraint, LayoutConstraint[]>();
         const messages = new Map<string, string[]>();
         for (const id of iis) {
-            for (const c of units[id]) {
-                const src = c.sourceConstraint;
+            const c = units[id];
+            // Separating two boxes is one requirement with up to two authors.
+            const sources = new Set([c.sourceConstraint]);
+            if (isChoiceRequirement(c) && c.kind === 'separate-groups' && c.groupB.sourceConstraint) {
+                sources.add(c.groupB.sourceConstraint);
+            }
+            for (const src of sources) {
                 if (!bySource.has(src)) bySource.set(src, []);
                 bySource.get(src)!.push(c);
                 const html = src.toHTML();
@@ -1457,19 +1471,17 @@ class QualitativeConstraintValidator implements IConstraintValidator {
                 messages.get(html)!.push(orientationConstraintToString(c));
             }
         }
-        // CDCL can also stop at its restart limit. Never invent an IIS when
-        // the visible branch is fully feasible under the recovery checker.
-        const trigger = units[iis[iis.length - 1]]?.[0] ?? branch[0];
-        const message = !iis.length ? 'Validation stopped without a conflict on the selected positional branch'
-            : orientationConstraintToString(trigger);
-        return {
+        const trigger = units[iis[iis.length - 1]];
+        const message = orientationConstraintToString(trigger);
+        return this.enforceMaximalFeasibleSubset({
             name: 'PositionalConstraintError', type: 'positional-conflict', message,
-            conflictingConstraint: trigger, conflictingSourceConstraint: trigger?.sourceConstraint,
-            minimalConflictingSet: bySource, maximalFeasibleSubset: feasible,
+            conflictingConstraint: trigger, conflictingSourceConstraint: trigger.sourceConstraint,
+            minimalConflictingSet: bySource, maximalFeasibleSubset: witness,
+            retainedRequirements: kept.map(i => units[i]),
             errorMessages: { conflictingConstraint: message,
-                conflictingSourceConstraint: trigger?.sourceConstraint.toHTML() ?? '',
+                conflictingSourceConstraint: trigger.sourceConstraint.toHTML(),
                 minimalConflictingConstraints: messages },
-        };
+        });
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1510,7 +1522,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
                     // Truly empty disjunction (e.g. NOT GROUP with all nodes as members).
                     // No alternatives exist at all — CDCL can't handle this, so mark as failed.
                     remaining.push(disj);
-                    this.emptyDisjunctionError = this.buildDisjunctiveError(disj);
+                    this.hasEmptyDisjunction = true;
                 } else {
                     // All alternatives pruned — pass to CDCL for proper conflict analysis.
                     remaining.push(disj);
@@ -1519,8 +1531,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
                 // Unit — commit directly
                 let committed = true;
                 for (const constraint of validAlternatives[0]) {
-                    const error = this.addConjunctiveConstraint(constraint);
-                    if (error) {
+                    if (!this.addConjunctiveConstraint(constraint)) {
                         // The only valid alternative failed to commit.
                         // Pass the original disjunction to CDCL for proper error reporting.
                         committed = false;
@@ -1539,40 +1550,6 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         }
 
         this.allDisjunctions = remaining;
-    }
-
-    /**
-     * Builds a PositionalConstraintError for a disjunction that has no satisfiable alternatives.
-     */
-    private buildDisjunctiveError(disj: DisjunctiveConstraint): PositionalConstraintError {
-        const constraint = disj.alternatives[0]?.[0]
-            ?? this.addedConstraints[this.addedConstraints.length - 1]
-            ?? this.orientationConstraints[0];
-        // A disjunction with no alternatives fails by itself: no other rule
-        // takes part, so the report names this rule only.
-        const source = disj.sourceConstraint;
-        const minimalConflictingSet = new Map<SourceConstraint, LayoutConstraint[]>();
-        minimalConflictingSet.set(source, disj.alternatives[0] ?? []);
-
-        const sourceHTML = source?.toHTML?.() ?? 'unknown';
-        const line = disj.alternatives.length === 0
-            ? QualitativeConstraintValidator.emptyDisjunctionLine(source)
-            : `unsatisfiable: ${sourceHTML}`;
-
-        return {
-            name: 'PositionalConstraintError',
-            type: 'positional-conflict',
-            message: `No satisfiable alternative for disjunction from ${sourceHTML}`,
-            conflictingConstraint: constraint,
-            conflictingSourceConstraint: source,
-            minimalConflictingSet,
-            maximalFeasibleSubset: [...this.addedConstraints],
-            errorMessages: {
-                conflictingConstraint: line,
-                conflictingSourceConstraint: sourceHTML,
-                minimalConflictingConstraints: new Map([[sourceHTML, [line]]]),
-            },
-        } as PositionalConstraintError;
     }
 
     /**
@@ -1628,94 +1605,24 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         return kept;
     }
 
-    private static isNegatedGroupSource(source: SourceConstraint | undefined): boolean {
-        return source instanceof GroupBySelector && source.negated;
-    }
-
-    /** The report line for a rule whose disjunction has no alternatives at all. */
-    private static emptyDisjunctionLine(source: SourceConstraint | undefined): string {
-        if (QualitativeConstraintValidator.isNegatedGroupSource(source)) {
-            return 'Each selected group has a single member, or no node is left outside it, so it always forms a group';
+    /** Commit one mandatory term. Use the same feasibility check for the
+     * original system, presolve, search and every subset. Construct a report
+     * only after the whole problem has been collected. */
+    private addConjunctiveConstraint(constraint: LayoutConstraint): boolean {
+        if (!this.addQualitativeEdge(constraint)) return false;
+        if (isAlignmentConstraint(constraint)) {
+            const aligned = constraint.axis === 'x' ? this.verticallyAligned : this.horizontallyAligned;
+            aligned.push([constraint.node1, constraint.node2]);
         }
-        return `unsatisfiable: ${source?.toHTML?.() ?? 'unknown'}`;
+        this.addedConstraints.push(constraint);
+        return true;
     }
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Conjunctive constraint addition (from V1, with virtual group nodes)
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    private addConjunctiveConstraint(constraint: LayoutConstraint): PositionalConstraintError | null {
-        if (isLeftConstraint(constraint)) {
-            // addEdge checks: cycle (including alignment-ordering conflict via zero-weight paths)
-            if (!this.hGraph.addEdge(constraint.left.id, constraint.right.id, constraint.minDistance, constraint)) {
-                return this.buildConjunctiveError(constraint);
-            }
-            this.addedConstraints.push(constraint);
-        } else if (isTopConstraint(constraint)) {
-            if (!this.vGraph.addEdge(constraint.top.id, constraint.bottom.id, constraint.minDistance, constraint)) {
-                return this.buildConjunctiveError(constraint);
-            }
-            this.addedConstraints.push(constraint);
-        } else if (isAlignmentConstraint(constraint)) {
-            const ac = constraint as AlignmentConstraint;
-            const graph = ac.axis === 'x' ? this.hGraph : this.vGraph;
-            if (!graph.addAlignmentEdges(ac.node1.id, ac.node2.id, constraint)) {
-                return this.buildAlignmentConflictError(constraint, ac.axis);
-            }
-            // Dual-axis alignment forces two nonzero-size nodes to the same
-            // position, guaranteeing overlap. Reject the alignment.
-            // Check the ENTIRE merged alignment class, not just the two
-            // constraint nodes, to catch transitive dual-axis overlaps.
-            if (ac.node1.id !== ac.node2.id) {
-                const otherGraph = ac.axis === 'x' ? this.vGraph : this.hGraph;
-                if (QualitativeConstraintValidator.classHasDualAxisOverlap(
-                    graph, otherGraph, ac.node1.id, ac.node2.id, true,
-                )) {
-                    graph.removeAlignmentEdges(ac.node1.id, ac.node2.id);
-                    return this.buildAlignmentConflictError(constraint, ac.axis);
-                }
-            }
-            if (ac.axis === 'x') {
-                this.verticallyAligned.push([ac.node1, ac.node2]);
-            } else {
-                this.horizontallyAligned.push([ac.node1, ac.node2]);
-            }
-            this.addedConstraints.push(constraint);
-        } else if (isBoundingBoxConstraint(constraint) || isGroupBoundaryConstraint(constraint)) {
-            const error = this.addSpatialConstraint(constraint);
-            if (error) return error;
-            this.addedConstraints.push(constraint);
-        }
-        return null;
-    }
-
-    /**
-     * Add a group-side constraint (a node on one side of a group, or a group
-     * on one side of another group) as a conjunctive fact.
-     *
-     * This uses the same edges as the search (`addQualitativeEdge`): the edge
-     * to the virtual group node AND an edge to each group member. The member
-     * edges are necessary. Without them, a later constraint can put a member
-     * on the wrong side of the node and no cycle shows it (#643): a group and
-     * a never-group on the same members passed, and the implicit alignment
-     * order could put a member above a node that is above the group.
-     */
-    private addSpatialConstraint(constraint: LayoutConstraint): PositionalConstraintError | null {
-        if (isBoundingBoxConstraint(constraint) || isGroupBoundaryConstraint(constraint)) {
-            if (!this.addQualitativeEdge(constraint)) return this.buildConjunctiveError(constraint);
-        }
-        return null;
-    }
-
-    // Alignment consistency, alignment-ordering conflicts, and alignment-class cycles
-    // are now all caught automatically by DifferenceConstraintGraph via zero-weight
-    // edges and canReach cycle detection. No separate UF-based checks needed.
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Group bounding box disjunctions (from V1 — virtual group nodes)
     // ═══════════════════════════════════════════════════════════════════════════
 
-    private addGroupBoundingBoxDisjunctions(): PositionalConstraintError | null {
+    private addGroupBoundingBoxDisjunctions(): void {
         const nodeToGroups = new Map<string, Set<LayoutGroup>>();
         for (const node of this.nodes) nodeToGroups.set(node.id, new Set());
 
@@ -1767,7 +1674,9 @@ class QualitativeConstraintValidator implements IConstraintValidator {
                     [{ group, node, side: 'top' as const, minDistance: this.minPadding, sourceConstraint } as BoundingBoxConstraint],
                     [{ group, node, side: 'bottom' as const, minDistance: this.minPadding, sourceConstraint } as BoundingBoxConstraint],
                 ];
-                const disj = new DisjunctiveConstraint(sourceConstraint, alts);
+                const disj = new DisjunctiveConstraint(sourceConstraint, alts, {
+                    kind: 'outside-group', group, node, minDistance: this.minPadding,
+                });
                 if (!this.layout.disjunctiveConstraints) this.layout.disjunctiveConstraints = [];
                 this.layout.disjunctiveConstraints.push(disj);
             }
@@ -1817,6 +1726,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
 
         for (const [source, groups] of negatedBySource) {
             const inclusionAlternatives: LayoutConstraint[][] = [];
+            const origin = { kind: 'never-group' as const, groups, empty: false };
 
             const alignedOptions = (n: LayoutNode, members: LayoutNode[], axis: 'x' | 'y'): SpanOption[] =>
                 members.map(m => ({
@@ -1874,7 +1784,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
                     const ngt = mkProxy('t'), ngb = mkProxy('b');
 
                     const pushDisj = (alts: LayoutConstraint[][]) => {
-                        const d = new DisjunctiveConstraint(source, alts);
+                        const d = new DisjunctiveConstraint(source, alts, origin);
                         if (!this.layout.disjunctiveConstraints) this.layout.disjunctiveConstraints = [];
                         this.layout.disjunctiveConstraints.push(d);
                     };
@@ -1939,7 +1849,8 @@ class QualitativeConstraintValidator implements IConstraintValidator {
 
             // Merged inclusion disjunction (may be empty → UNSAT, matching original semantics
             // for degenerate cases like 0 non-members or <2 members)
-            const disj = new DisjunctiveConstraint(source, inclusionAlternatives);
+            origin.empty = inclusionAlternatives.length === 0;
+            const disj = new DisjunctiveConstraint(source, inclusionAlternatives, origin);
             if (!this.layout.disjunctiveConstraints) this.layout.disjunctiveConstraints = [];
             this.layout.disjunctiveConstraints.push(disj);
         }
@@ -1966,13 +1877,14 @@ class QualitativeConstraintValidator implements IConstraintValidator {
                     [{ groupA: gA, groupB: gB, side: 'top' as const, minDistance: this.minPadding, sourceConstraint: src } as GroupBoundaryConstraint],
                     [{ groupA: gA, groupB: gB, side: 'bottom' as const, minDistance: this.minPadding, sourceConstraint: src } as GroupBoundaryConstraint],
                 ];
-                const disj = new DisjunctiveConstraint(src, alts);
+                const disj = new DisjunctiveConstraint(src, alts, {
+                    kind: 'separate-groups', groupA: gA, groupB: gB, minDistance: this.minPadding,
+                });
                 if (!this.layout.disjunctiveConstraints) this.layout.disjunctiveConstraints = [];
                 this.layout.disjunctiveConstraints.push(disj);
             }
         }
 
-        return null;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -2218,15 +2130,8 @@ class QualitativeConstraintValidator implements IConstraintValidator {
         let initialCheckpoint = this.checkpoint();
         let initialAddedLength = this.addedConstraints.length;
 
-        // The restart limit stops a search that does not end in practical
-        // time. At the limit the validator reports a conflict that it did
-        // NOT prove (#650). Each system that is known to reach the limit is
-        // a true conflict, but that is not a guarantee.
-        //
-        // Example of a system that still reaches it: a never-group on two
-        // members of a group, where the third member is aligned with one of
-        // them. No alternative is impossible by itself; the search must
-        // refute each one for each combination of other decisions.
+        // Exhaustion proves nothing, including when solving a subset
+        // during conflict extraction or repair (#650).
         let totalRestarts = 0;
         const MAX_RESTARTS = 50;
 
@@ -2276,8 +2181,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
             this.updateRestartThreshold();
         }
 
-        // Limit reached: no proof. See the comment at MAX_RESTARTS.
-        return { satisfiable: false };
+        throw new IndeterminateValidationError('Positional search reached its restart limit');
     }
 
     /**
@@ -2807,7 +2711,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
             const graph = ac.axis === 'x' ? this.hGraph : this.vGraph;
             if (!graph.addAlignmentEdges(ac.node1.id, ac.node2.id, constraint)) return false;
             // Aligned on both axes = two nodes in the same place. Reject it
-            // here, as addEdgeToGraphs does, so the search treats it as a
+            // here so the search treats it as a
             // conflict and tries another alternative. Left to the overlap
             // check after the search, it fails a layout that has a solution.
             if (ac.node1.id !== ac.node2.id) {
@@ -3355,8 +3259,7 @@ class QualitativeConstraintValidator implements IConstraintValidator {
                 this.pruneFoundDeadDisjunction = true;
             } else if (validAlternatives.length === 1) {
                 for (const constraint of validAlternatives[0]) {
-                    const error = this.addConjunctiveConstraint(constraint);
-                    if (error) { pruned.push(disj); break; }
+                    if (!this.addConjunctiveConstraint(constraint)) { pruned.push(disj); break; }
                 }
             } else {
                 pruned.push(new DisjunctiveConstraint(disj.sourceConstraint, validAlternatives));
@@ -3528,568 +3431,6 @@ class QualitativeConstraintValidator implements IConstraintValidator {
             }
         }
         return null;
-    }
-
-    /**
-     * Like addEdgeToGraphs but expands BoundingBox constraints to per-member
-     * edges instead of using virtual group nodes. This gives correct cycle
-     * detection for cross-group conflicts (e.g., Cell4 in both groups).
-     *
-     * - BoundingBox 'left':   node → each member (node left of each member)
-     * - BoundingBox 'right':  each member → node (node right of each member)
-     * - BoundingBox 'top':    node → each member on V axis
-     * - BoundingBox 'bottom': each member → node on V axis
-     */
-    private static addEdgeToGraphsExpanded(
-        constraint: LayoutConstraint,
-        hGraph: DifferenceConstraintGraph,
-        vGraph: DifferenceConstraintGraph,
-    ): boolean {
-        if (isBoundingBoxConstraint(constraint)) {
-            const bc = constraint as BoundingBoxConstraint;
-            const nodeId = bc.node.id;
-            for (const memberId of bc.group.nodeIds) {
-                switch (bc.side) {
-                    case 'left':
-                        if (!hGraph.addEdge(nodeId, memberId, bc.minDistance, constraint)) return false;
-                        break;
-                    case 'right':
-                        if (!hGraph.addEdge(memberId, nodeId, bc.minDistance, constraint)) return false;
-                        break;
-                    case 'top':
-                        if (!vGraph.addEdge(nodeId, memberId, bc.minDistance, constraint)) return false;
-                        break;
-                    case 'bottom':
-                        if (!vGraph.addEdge(memberId, nodeId, bc.minDistance, constraint)) return false;
-                        break;
-                }
-            }
-            return true;
-        }
-        if (isGroupBoundaryConstraint(constraint)) {
-            // Expand GroupBoundary to pairwise edges between group members
-            const gc = constraint as GroupBoundaryConstraint;
-            for (const aId of gc.groupA.nodeIds) {
-                for (const bId of gc.groupB.nodeIds) {
-                    switch (gc.side) {
-                        case 'left':
-                            if (!hGraph.addEdge(aId, bId, gc.minDistance, constraint)) return false;
-                            break;
-                        case 'right':
-                            if (!hGraph.addEdge(bId, aId, gc.minDistance, constraint)) return false;
-                            break;
-                        case 'top':
-                            if (!vGraph.addEdge(aId, bId, gc.minDistance, constraint)) return false;
-                            break;
-                        case 'bottom':
-                            if (!vGraph.addEdge(bId, aId, gc.minDistance, constraint)) return false;
-                            break;
-                    }
-                }
-            }
-            return true;
-        }
-        // Left, Top, Alignment — delegate to instance method's static logic
-        if (isLeftConstraint(constraint)) return hGraph.addEdge(constraint.left.id, constraint.right.id, constraint.minDistance, constraint);
-        if (isTopConstraint(constraint)) return vGraph.addEdge(constraint.top.id, constraint.bottom.id, constraint.minDistance, constraint);
-        if (isAlignmentConstraint(constraint)) {
-            const ac = constraint as AlignmentConstraint;
-            const graph = ac.axis === 'x' ? hGraph : vGraph;
-            if (!graph.addAlignmentEdges(ac.node1.id, ac.node2.id, constraint)) return false;
-            if (ac.node1.id !== ac.node2.id) {
-                const otherGraph = ac.axis === 'x' ? vGraph : hGraph;
-                if (QualitativeConstraintValidator.classHasDualAxisOverlap(
-                    graph, otherGraph, ac.node1.id, ac.node2.id, true,
-                )) {
-                    graph.removeAlignmentEdges(ac.node1.id, ac.node2.id);
-                    return false;
-                }
-            }
-            return true;
-        }
-        return true;
-    }
-
-    /**
-     * Rank how strongly an alternative is already entailed by the current graphs:
-     *   0 = directly entailed   — every ordering it would impose already exists
-     *       as a direct edge (and every alignment already holds). The separation
-     *       is *explicitly asserted* by existing constraints, not merely derived.
-     *   1 = transitively entailed — every ordering holds via reachability, but at
-     *       least one only transitively (no direct edge).
-     *   2 = not entailed — it would introduce at least one new ordering/alignment.
-     *
-     * The maximal-feasible-subset builder prefers lower ranks so a node stays on
-     * the side it *already* sits, favouring the side asserted by direct user
-     * constraints. Without this it picks the first merely-addable side in
-     * [left, right, top, bottom] order — which both mis-renders (e.g. a BDD root
-     * shoved right of its children) and pollutes the conflict explanation: a
-     * redundant group-separation edge short-circuits the real orientation cycle
-     * during IIS path tracing, so the reported conflict names an auto-generated
-     * group constraint instead of the user's own orientation constraints.
-     *
-     * Mirrors the edge enumeration of `addEdgeToGraphsExpanded`, but inspects
-     * `hasEdge`/`isOrdered`/`areAligned` instead of mutating the graphs.
-     */
-    private static alternativeEntailmentRank(
-        alternative: LayoutConstraint[],
-        hGraph: DifferenceConstraintGraph,
-        vGraph: DifferenceConstraintGraph,
-    ): 0 | 1 | 2 {
-        // Orderings (graph, from, to) this alternative would impose.
-        const edges: { g: DifferenceConstraintGraph; from: string; to: string }[] = [];
-        for (const constraint of alternative) {
-            if (isBoundingBoxConstraint(constraint)) {
-                const bc = constraint as BoundingBoxConstraint;
-                for (const m of bc.group.nodeIds) {
-                    switch (bc.side) {
-                        case 'left':   edges.push({ g: hGraph, from: bc.node.id, to: m }); break;
-                        case 'right':  edges.push({ g: hGraph, from: m, to: bc.node.id }); break;
-                        case 'top':    edges.push({ g: vGraph, from: bc.node.id, to: m }); break;
-                        case 'bottom': edges.push({ g: vGraph, from: m, to: bc.node.id }); break;
-                    }
-                }
-            } else if (isGroupBoundaryConstraint(constraint)) {
-                const gc = constraint as GroupBoundaryConstraint;
-                for (const aId of gc.groupA.nodeIds) {
-                    for (const bId of gc.groupB.nodeIds) {
-                        switch (gc.side) {
-                            case 'left':   edges.push({ g: hGraph, from: aId, to: bId }); break;
-                            case 'right':  edges.push({ g: hGraph, from: bId, to: aId }); break;
-                            case 'top':    edges.push({ g: vGraph, from: aId, to: bId }); break;
-                            case 'bottom': edges.push({ g: vGraph, from: bId, to: aId }); break;
-                        }
-                    }
-                }
-            } else if (isLeftConstraint(constraint)) {
-                edges.push({ g: hGraph, from: constraint.left.id, to: constraint.right.id });
-            } else if (isTopConstraint(constraint)) {
-                edges.push({ g: vGraph, from: constraint.top.id, to: constraint.bottom.id });
-            } else if (isAlignmentConstraint(constraint)) {
-                const ac = constraint as AlignmentConstraint;
-                const graph = ac.axis === 'x' ? hGraph : vGraph;
-                // An alignment that doesn't already hold introduces a new constraint.
-                if (ac.node1.id !== ac.node2.id && !graph.areAligned(ac.node1.id, ac.node2.id)) return 2;
-            }
-        }
-        let allDirect = true;
-        for (const e of edges) {
-            if (e.g.hasEdge(e.from, e.to)) continue;   // directly asserted
-            allDirect = false;
-            if (!e.g.isOrdered(e.from, e.to)) return 2; // not even reachable → new
-        }
-        return allDirect ? 0 : 1;
-    }
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Maximal feasible subset
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    private freshRecoveryGraphs(): [DifferenceConstraintGraph, DifferenceConstraintGraph] {
-        const freshH = new DifferenceConstraintGraph(this.minPadding);
-        const freshV = new DifferenceConstraintGraph(this.minPadding);
-
-        for (const node of this.nodes) {
-            freshH.ensureNode(node.id, node.width);
-            freshV.ensureNode(node.id, node.height);
-        }
-        for (const group of this.groups) {
-            const gid = `_group_${group.name}`;
-            freshH.ensureNode(gid);
-            freshV.ensureNode(gid);
-        }
-
-        return [freshH, freshV];
-    }
-
-    /** Choose a complete representative branch for both diagnostics. Prefer a
-     * compatible whole alternative; if all are blocked, use the highest-ranked
-     * candidate. Recovery can subsequently relax requirements on that branch. */
-    private selectDiagnosticBranch(): LayoutConstraint[] {
-        let [freshH, freshV] = this.freshRecoveryGraphs();
-        const selected = [...this.orientationConstraints];
-        for (const c of selected) {
-            const h = freshH.clone(), v = freshV.clone();
-            if (QualitativeConstraintValidator.addEdgeToGraphsExpanded(c, h, v)) {
-                freshH = h;
-                freshV = v;
-            }
-        }
-        const disjSource = this.originalDisjunctions.length > 0
-            ? this.originalDisjunctions
-            : this.allDisjunctions;
-        // Sort by the highest search activity of each disjunction, lowest
-        // first, so that the disjunctions the search had conflicts on are
-        // tried last.
-        //
-        // Activity is stored by position in `allDisjunctions`, the list after
-        // presolve and prune. `disjSource` is the list before them, so a
-        // position here is not a position there (#652). The alternative
-        // arrays are the same objects in the two lists, so they identify
-        // each alternative.
-        const activityOfAlternative = new Map<LayoutConstraint[], number>();
-        this.allDisjunctions.forEach((disj, d) => disj.alternatives.forEach((alt, a) => {
-            activityOfAlternative.set(alt, this.activityAt(d, a));
-        }));
-        const order = new Map<DisjunctiveConstraint, { index: number; activity: number }>();
-        disjSource.forEach((disj, index) => {
-            let activity = 0;
-            for (const alt of disj.alternatives) {
-                activity = Math.max(activity, activityOfAlternative.get(alt) ?? 0);
-            }
-            order.set(disj, { index, activity });
-        });
-        const sortedDisjunctions = [...disjSource].sort((a, b) => {
-            const oa = order.get(a)!, ob = order.get(b)!;
-            // Stable tiebreaker: use original index when activity scores are equal
-            return oa.activity - ob.activity || oa.index - ob.index;
-        });
-
-        for (const disj of sortedDisjunctions) {
-            let chosen: LayoutConstraint[] | undefined;
-            // Prefer an alternative whose separation already holds in the current
-            // graphs (adds no new ordering) over the first merely-addable one, and
-            // among those prefer the side asserted by *direct* edges. This keeps a
-            // node on the side it already sits — e.g. a BDD root that is already
-            // above its children stays "top" instead of being shoved "right" — and
-            // matches presolve's already-separated behaviour. Picking the directly
-            // -entailed side also avoids adding a redundant separation edge that
-            // would short-circuit the real orientation cycle when the conflict is
-            // later explained. Stable sort by rank, original order within a rank.
-            const orderedAlternatives = disj.alternatives
-                .map((alt, i) => ({ alt, i, rank: QualitativeConstraintValidator.alternativeEntailmentRank(alt, freshH, freshV) }))
-                .sort((a, b) => a.rank - b.rank || a.i - b.i);
-            for (const { alt: alternative } of orderedAlternatives) {
-                const hClone = freshH.clone();
-                const vClone = freshV.clone();
-                let ok = true;
-                for (const constraint of alternative) {
-                    // For BoundingBox constraints, expand to per-member edges
-                    // instead of using virtual group nodes. This captures the
-                    // actual member positions so cross-group conflicts are detected.
-                    if (!QualitativeConstraintValidator.addEdgeToGraphsExpanded(
-                        constraint, hClone, vClone)) {
-                        ok = false; break;
-                    }
-                }
-                if (ok) {
-                    freshH = hClone;
-                    freshV = vClone;
-                    chosen = alternative;
-                    break;
-                }
-            }
-            for (const c of chosen ?? orderedAlternatives[0]?.alt ?? []) selected.push(c);
-        }
-        return selected;
-    }
-
-    private addEdgeToGraphs(constraint: LayoutConstraint, hGraph: DifferenceConstraintGraph, vGraph: DifferenceConstraintGraph): boolean {
-        if (isLeftConstraint(constraint)) return hGraph.addEdge(constraint.left.id, constraint.right.id, constraint.minDistance, constraint);
-        if (isTopConstraint(constraint)) return vGraph.addEdge(constraint.top.id, constraint.bottom.id, constraint.minDistance, constraint);
-        if (isAlignmentConstraint(constraint)) {
-            const ac = constraint as AlignmentConstraint;
-            const graph = ac.axis === 'x' ? hGraph : vGraph;
-            if (!graph.addAlignmentEdges(ac.node1.id, ac.node2.id, constraint)) return false;
-            // Dual-axis alignment forces overlap between nonzero-size nodes
-            if (ac.node1.id !== ac.node2.id) {
-                const otherGraph = ac.axis === 'x' ? vGraph : hGraph;
-                if (QualitativeConstraintValidator.classHasDualAxisOverlap(
-                    graph, otherGraph, ac.node1.id, ac.node2.id, true,
-                )) {
-                    graph.removeAlignmentEdges(ac.node1.id, ac.node2.id);
-                    return false;
-                }
-            }
-            return true;
-        }
-        if (isBoundingBoxConstraint(constraint)) {
-            const bc = constraint as BoundingBoxConstraint;
-            const groupId = `_group_${bc.group.name}`;
-            hGraph.ensureNode(groupId); vGraph.ensureNode(groupId);
-            switch (bc.side) {
-                case 'left':   return hGraph.addEdge(bc.node.id, groupId, bc.minDistance, constraint);
-                case 'right':  return hGraph.addEdge(groupId, bc.node.id, bc.minDistance, constraint);
-                case 'top':    return vGraph.addEdge(bc.node.id, groupId, bc.minDistance, constraint);
-                case 'bottom': return vGraph.addEdge(groupId, bc.node.id, bc.minDistance, constraint);
-            }
-        }
-        if (isGroupBoundaryConstraint(constraint)) {
-            const gc = constraint as GroupBoundaryConstraint;
-            const gAId = `_group_${gc.groupA.name}`;
-            const gBId = `_group_${gc.groupB.name}`;
-            hGraph.ensureNode(gAId); hGraph.ensureNode(gBId);
-            vGraph.ensureNode(gAId); vGraph.ensureNode(gBId);
-            switch (gc.side) {
-                case 'left':   return hGraph.addEdge(gAId, gBId, gc.minDistance, constraint);
-                case 'right':  return hGraph.addEdge(gBId, gAId, gc.minDistance, constraint);
-                case 'top':    return vGraph.addEdge(gAId, gBId, gc.minDistance, constraint);
-                case 'bottom': return vGraph.addEdge(gBId, gAId, gc.minDistance, constraint);
-            }
-        }
-        return true;
-    }
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Error building
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    private buildConjunctiveError(constraint: LayoutConstraint): PositionalConstraintError {
-        const minimalSet = this.findMinimalConflictSet(constraint);
-        const srcToLayout = new Map<SourceConstraint, LayoutConstraint[]>();
-        const htmlMap = new Map<string, string[]>();
-
-        for (const c of minimalSet) {
-            const src = c.sourceConstraint;
-            if (!srcToLayout.has(src)) srcToLayout.set(src, []);
-            if (!htmlMap.has(src.toHTML())) htmlMap.set(src.toHTML(), []);
-            srcToLayout.get(src)!.push(c);
-            htmlMap.get(src.toHTML())!.push(orientationConstraintToString(c));
-        }
-
-        return {
-            name: 'PositionalConstraintError', type: 'positional-conflict',
-            message: `Constraint "${orientationConstraintToString(constraint)}" conflicts with existing constraints`,
-            conflictingConstraint: constraint,
-            conflictingSourceConstraint: constraint.sourceConstraint,
-            minimalConflictingSet: srcToLayout,
-            maximalFeasibleSubset: [...this.addedConstraints],
-            errorMessages: {
-                conflictingConstraint: orientationConstraintToString(constraint),
-                conflictingSourceConstraint: constraint.sourceConstraint.toHTML(),
-                minimalConflictingConstraints: htmlMap,
-            },
-        };
-    }
-
-    private findMinimalConflictSet(failedConstraint: LayoutConstraint): LayoutConstraint[] {
-        const edge = this.constraintToEdge(failedConstraint);
-        if (!edge) return [];
-        const graph = edge.axis === 'h' ? this.hGraph : this.vGraph;
-        const path = graph.findPath(edge.to, edge.from);
-        if (!path) return [];
-        // Use provenance for direct lookup, fall back to linear scan
-        const result: LayoutConstraint[] = [];
-        for (const [a, b] of path) {
-            const provenance = graph.getEdgeProvenance(a, b);
-            if (provenance) {
-                result.push(provenance);
-            } else {
-                // Fall back: edge may have been added without provenance (e.g. conjunctive phase)
-                const c = this.addedConstraints.find(c => {
-                    const e = this.constraintToEdge(c);
-                    return e && e.axis === edge.axis && e.from === a && e.to === b;
-                });
-                if (c) result.push(c);
-            }
-        }
-        return result;
-    }
-
-    /**
-     * Build an error for alignment-related conflicts:
-     *   - Within-class: two nodes in the same alignment class are ordered
-     *   - Cross-class: two alignment classes are mutually ordered (cycle)
-     *
-     * The IIS contains alignment constraints forming the relevant classes +
-     * ordering constraints along the conflict paths. The MFS is all
-     * addedConstraints minus the IIS.
-     */
-    private buildAlignmentConflictError(
-        triggerConstraint: LayoutConstraint,
-        axis: 'x' | 'y',
-    ): PositionalConstraintError {
-        // Temporarily include the trigger in addedConstraints so
-        // findAlignmentConflictSet can map its graph edge back to a constraint.
-        this.addedConstraints.push(triggerConstraint);
-        const conflictSet = this.findAlignmentConflictSet(axis);
-        this.addedConstraints.pop();
-
-        // Always include the trigger
-        if (!conflictSet.includes(triggerConstraint)) {
-            conflictSet.push(triggerConstraint);
-        }
-
-        // When the alignment was rejected before edges were added (asymmetric
-        // reachability), findAlignmentConflictSet won't find alignment classes.
-        // Directly trace the ordering path that blocked the alignment.
-        if (isAlignmentConstraint(triggerConstraint)) {
-            const ac = triggerConstraint as AlignmentConstraint;
-            const graph = axis === 'x' ? this.hGraph : this.vGraph;
-            const a = ac.node1.id, b = ac.node2.id;
-            // Find the ordering path (asymmetric reachability)
-            for (const [from, to] of [[a, b], [b, a]]) {
-                if (graph.canReach(from, to)) {
-                    const path = graph.findPath(from, to);
-                    if (path) {
-                        for (const [pa, pb] of path) {
-                            const provenance = graph.getEdgeProvenance(pa, pb);
-                            if (provenance && !conflictSet.includes(provenance)) {
-                                conflictSet.push(provenance);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        const srcToLayout = new Map<SourceConstraint, LayoutConstraint[]>();
-        const htmlMap = new Map<string, string[]>();
-        for (const c of conflictSet) {
-            const src = c.sourceConstraint;
-            if (!srcToLayout.has(src)) srcToLayout.set(src, []);
-            if (!htmlMap.has(src.toHTML())) htmlMap.set(src.toHTML(), []);
-            srcToLayout.get(src)!.push(c);
-            htmlMap.get(src.toHTML())!.push(orientationConstraintToString(c));
-        }
-
-        // MFS: all committed constraints that aren't in the conflict set
-        const conflictSetIds = new Set(conflictSet);
-        const maxFeasible = this.addedConstraints.filter(c => !conflictSetIds.has(c));
-
-        return {
-            name: 'PositionalConstraintError', type: 'positional-conflict',
-            message: `Constraint "${orientationConstraintToString(triggerConstraint)}" conflicts with alignment constraints`,
-            conflictingConstraint: triggerConstraint,
-            conflictingSourceConstraint: triggerConstraint.sourceConstraint,
-            minimalConflictingSet: srcToLayout,
-            maximalFeasibleSubset: maxFeasible,
-            errorMessages: {
-                conflictingConstraint: orientationConstraintToString(triggerConstraint),
-                conflictingSourceConstraint: triggerConstraint.sourceConstraint.toHTML(),
-                minimalConflictingConstraints: htmlMap,
-            },
-        };
-    }
-
-    /**
-     * Find the minimal set of constraints causing an alignment conflict.
-     * Handles both within-class (aligned nodes ordered) and cross-class
-     * (mutual ordering between alignment classes) conflicts.
-     */
-    private findAlignmentConflictSet(axis: 'x' | 'y'): LayoutConstraint[] {
-        const graph = axis === 'x' ? this.hGraph : this.vGraph;
-        const axisEdge = axis === 'x' ? 'h' : 'v';
-        const result: LayoutConstraint[] = [];
-
-        // Collect multi-member alignment classes from the graph's SCCs
-        const classMembers = graph.getAlignmentClasses();
-
-        // Build a reverse index: node → representative of its alignment class
-        const nodeToRep = new Map<string, string>();
-        for (const [rep, members] of classMembers) {
-            for (const m of members) nodeToRep.set(m, rep);
-        }
-
-        // --- Check 1: Within-class strict ordering conflict ---
-        // With zero-weight alignment edges, two aligned nodes that are also
-        // strictly ordered have a positive-weight path between them, detectable
-        // via isStrictlyOrdered.
-        for (const [rep, members] of classMembers) {
-            for (let i = 0; i < members.length; i++) {
-                for (let j = i + 1; j < members.length; j++) {
-                    const a = members[i], b = members[j];
-                    const strictlyOrdered = graph.isStrictlyOrdered(a, b) || graph.isStrictlyOrdered(b, a);
-                    if (!strictlyOrdered) continue;
-
-                    const [from, to] = graph.isStrictlyOrdered(a, b) ? [a, b] : [b, a];
-
-                    // Alignment constraints in this class — use provenance from alignment edges
-                    for (const c of this.addedConstraints) {
-                        if (!isAlignmentConstraint(c)) continue;
-                        const ac = c as AlignmentConstraint;
-                        if (ac.axis !== axis) continue;
-                        const r1 = nodeToRep.get(ac.node1.id), r2 = nodeToRep.get(ac.node2.id);
-                        if (r1 === rep || r2 === rep) {
-                            if (!result.includes(c)) result.push(c);
-                        }
-                    }
-
-                    // Ordering path — use graph's built-in findPath + provenance
-                    const path = graph.findPath(from, to);
-                    if (path) {
-                        for (const [pa, pb] of path) {
-                            const provenance = graph.getEdgeProvenance(pa, pb);
-                            if (provenance && !result.includes(provenance)) {
-                                result.push(provenance);
-                            } else if (!provenance) {
-                                const c = this.addedConstraints.find(c => {
-                                    const e = this.constraintToEdge(c);
-                                    return e && e.axis === axisEdge && e.from === pa && e.to === pb;
-                                });
-                                if (c && !result.includes(c)) result.push(c);
-                            }
-                        }
-                    }
-                    return result;
-                }
-            }
-        }
-
-        // --- Check 2: Cross-class cycle ---
-        // Sort representatives lexicographically for deterministic conflict selection
-        const roots = [...classMembers.keys()].sort();
-        for (let i = 0; i < roots.length; i++) {
-            for (let j = i + 1; j < roots.length; j++) {
-                const aMembers = classMembers.get(roots[i])!;
-                const bMembers = classMembers.get(roots[j])!;
-                let aToB = false, bToA = false;
-                for (const am of aMembers) {
-                    for (const bm of bMembers) {
-                        if (graph.isOrdered(am, bm)) aToB = true;
-                        if (graph.isOrdered(bm, am)) bToA = true;
-                    }
-                }
-                if (!aToB || !bToA) continue;
-
-                // Alignment constraints forming each class
-                for (const c of this.addedConstraints) {
-                    if (!isAlignmentConstraint(c)) continue;
-                    const ac = c as AlignmentConstraint;
-                    if (ac.axis !== axis) continue;
-                    const r1 = nodeToRep.get(ac.node1.id), r2 = nodeToRep.get(ac.node2.id);
-                    if (r1 === roots[i] || r1 === roots[j] || r2 === roots[i] || r2 === roots[j]) {
-                        if (!result.includes(c)) result.push(c);
-                    }
-                }
-
-                // Ordering paths in both directions
-                this.collectOrderingPath(aMembers, bMembers, graph, axisEdge, result);
-                this.collectOrderingPath(bMembers, aMembers, graph, axisEdge, result);
-                return result;
-            }
-        }
-
-        return result;
-    }
-
-    /** Find one ordering path from any member of fromMembers to any member of toMembers and add its constraints to result. */
-    private collectOrderingPath(
-        fromMembers: string[], toMembers: string[],
-        graph: DifferenceConstraintGraph, axisEdge: string,
-        result: LayoutConstraint[],
-    ): void {
-        for (const fm of fromMembers) {
-            for (const tm of toMembers) {
-                if (!graph.isOrdered(fm, tm)) continue;
-                const path = graph.findPath(fm, tm);
-                if (path) {
-                    for (const [a, b] of path) {
-                        const provenance = graph.getEdgeProvenance(a, b);
-                        if (provenance && !result.includes(provenance)) {
-                            result.push(provenance);
-                        } else if (!provenance) {
-                            const c = this.addedConstraints.find(c => {
-                                const e = this.constraintToEdge(c);
-                                return e && e.axis === axisEdge && e.from === a && e.to === b;
-                            });
-                            if (c && !result.includes(c)) result.push(c);
-                        }
-                    }
-                }
-                return;
-            }
-        }
     }
 
     // ─── Group overlap validation ────────────────────────────────────────────

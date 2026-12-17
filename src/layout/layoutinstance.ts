@@ -1476,7 +1476,7 @@ export class LayoutInstance {
      *
      * @param a - The data instance to generate the layout for.
      * @returns An object containing the layout, constraint error (if any), and any selector errors encountered.
-     * @throws {ConstraintError} If the layout cannot be generated due to unsatisfiable constraints and error isn't caught to be surfaced to the user.
+     * @throws {IndeterminateValidationError} If search ends without a verdict or certified counterfactual.
      */
     public generateLayout(
         a: IDataInstance
@@ -1935,7 +1935,8 @@ export class LayoutInstance {
         error: PositionalConstraintError,
         layout: InstanceLayout
     ): CounterfactualLayoutResult {
-        const minimalConflictingSet = error.minimalConflictingSet;
+        // One group separation may be attributed to both source rules.
+        const conflicting = new Set([...error.minimalConflictingSet.values()].flat());
 
         // The qualitative validator enforces the MFS on layout.constraints
         // before returning the error. Use the layout as-is in that case.
@@ -1943,9 +1944,7 @@ export class LayoutInstance {
         // that does not compute one falls back to removing the IIS.
         const constraints = error.maximalFeasibleSubset
             ? layout.constraints
-            : layout.constraints.filter(c =>
-                ![...minimalConflictingSet.values()].flat().includes(c)
-            );
+            : layout.constraints.filter(c => !conflicting.has(c));
 
         const counterfactualLayout: InstanceLayout = {
             nodes: layout.nodes,
@@ -1954,7 +1953,7 @@ export class LayoutInstance {
             // Never-groups draw no rectangle, here as on the normal path. Left
             // in, the diagram would box exactly the members the rule forbids.
             groups: layout.groups.filter(g => !g.negated),
-            conflictingConstraints: [...minimalConflictingSet.values()].flat(),
+            conflictingConstraints: [...conflicting],
             relaxedConstraints: layout.relaxedConstraints,
             warnings: this.warnings,
             hiddenAtoms: layout.hiddenAtoms,
@@ -2129,7 +2128,7 @@ export class LayoutInstance {
                     disjunctions.push(...negatedDisjunctions);
                 } else {
                     // Create the disjunctive constraint
-                    const disjunction = new DisjunctiveConstraint(c, alternatives);
+                    const disjunction = new DisjunctiveConstraint(c, alternatives, { kind: 'cycle', fragment });
                     disjunctions.push(disjunction);
                 }
             });

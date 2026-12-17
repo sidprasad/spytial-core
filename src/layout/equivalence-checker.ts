@@ -286,6 +286,7 @@ function checkImplication(
         };
         const validator = new QualitativeConstraintValidator(merged);
         const error = validator.validatePositionalConstraints();
+        if (error?.type === 'indeterminate') throw error;
         if (!error) {
             // This negation alternative is satisfiable → extra is NOT implied.
             // Solve again with the standalone solver to extract positions.
@@ -412,6 +413,7 @@ function findDirectionalConflict(
 
     const validator = new QualitativeConstraintValidator(merged);
     const error = validator.validatePositionalConstraints();
+    if (error?.type === 'indeterminate') throw error;
 
     if (error && isPositionalConstraintError(error)) {
         return tagIISConstraints(error, mergedConstraints, boundaryIndex, setA, setB);

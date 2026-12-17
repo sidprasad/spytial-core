@@ -480,7 +480,12 @@ Every constraint (and every block-bodied directive) accepts an optional `source`
 
 ## Combining Constraints
 
-Constraints compose naturally. Spytial solves all of them simultaneously using a constraint solver. When constraints conflict, Spytial identifies the **minimal set of conflicting constraints** (called an Irreducible Inconsistent Subset, or IIS) so you can fix the issue.
+Spytial solves the constraints together. For a positional conflict it reports
+**one irreducible infeasible subset** (IIS). Removing any one requirement
+from that subset makes the remaining subset feasible. Other conflicts may
+still exist in the full diagram. The counterfactual keeps as many positional
+requirements as possible, reconsidering choices such as which side of a
+group an atom occupies.
 
 ```yaml
 constraints:

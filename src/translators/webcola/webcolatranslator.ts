@@ -1,5 +1,5 @@
 import { Node, Link, Rectangle } from 'webcola';
-import { InstanceLayout, LayoutNode, LayoutEdge, LayoutConstraint, LayoutGroup, isLeftConstraint, isTopConstraint, isAlignmentConstraint, alignmentCenterGap, isBoundingBoxConstraint, isGroupBoundaryConstraint, GroupBoundaryConstraint, ColorSource } from '../../layout/interfaces';
+import { isChoiceRequirement, InstanceLayout, LayoutNode, LayoutEdge, LayoutConstraint, LayoutGroup, isLeftConstraint, isTopConstraint, isAlignmentConstraint, alignmentCenterGap, isBoundingBoxConstraint, isGroupBoundaryConstraint, GroupBoundaryConstraint, ColorSource } from '../../layout/interfaces';
 import { EdgeStyle } from '../../layout/edge-style';
 import type { TextStyle } from '../../layout/style/text-style';
 import type { IconPlacement } from '../../layout/style/atom-style-spec';
@@ -1263,7 +1263,8 @@ export class WebColaLayout {
       let groupsAndSubgroups = this.determineGroupsAndSubgroups(groupsAsRecord);
 
       const relaxedGroupBoundary = this.instanceLayout.relaxedConstraints?.some(c =>
-        isBoundingBoxConstraint(c) || isGroupBoundaryConstraint(c));
+        isBoundingBoxConstraint(c) || isGroupBoundaryConstraint(c) ||
+        (isChoiceRequirement(c) && (c.kind === 'outside-group' || c.kind === 'separate-groups')));
 
       // `group` gets dynamic layout fields (keyNode/id/showLabel/labelTextStyle)
       // stamped onto it below, so it's typed loosely here.
@@ -1403,8 +1404,22 @@ export class WebColaLayout {
     if (this.instanceLayout) {
       for (const node of this.instanceLayout.nodes) nodeById.set(node.id, node);
     }
-    this.conflictingConstraints.forEach(constraint => {
-      if (isLeftConstraint(constraint)) {
+    const addGroup = (group: LayoutGroup) => {
+      for (const id of group.nodeIds) {
+        const member = nodeById.get(id);
+        if (member) conflictingNodes.push(member);
+      }
+    };
+    const addConstraint = (constraint: LayoutConstraint) => {
+      if (isChoiceRequirement(constraint)) {
+        switch (constraint.kind) {
+          case 'cyclic-comparison': conflictingNodes.push(constraint.first, constraint.second); break;
+          case 'outside-group': conflictingNodes.push(constraint.node); addGroup(constraint.group); break;
+          case 'separate-groups': addGroup(constraint.groupA); addGroup(constraint.groupB); break;
+          case 'never-group': constraint.groups.forEach(addGroup); break;
+          case 'alternatives': constraint.alternatives.forEach(alt => alt.forEach(addConstraint)); break;
+        }
+      } else if (isLeftConstraint(constraint)) {
         conflictingNodes.push(constraint.left);
         conflictingNodes.push(constraint.right);
       } else if (isTopConstraint(constraint)) {
@@ -1416,22 +1431,13 @@ export class WebColaLayout {
       } else if (isBoundingBoxConstraint(constraint)) {
         // The excluded node and the group members it conflicts with
         conflictingNodes.push(constraint.node);
-        for (const id of constraint.group.nodeIds) {
-          const member = nodeById.get(id);
-          if (member) conflictingNodes.push(member);
-        }
+        addGroup(constraint.group);
       } else if (isGroupBoundaryConstraint(constraint)) {
-        // Members of both groups involved in the boundary conflict
-        for (const id of constraint.groupA.nodeIds) {
-          const member = nodeById.get(id);
-          if (member) conflictingNodes.push(member);
-        }
-        for (const id of constraint.groupB.nodeIds) {
-          const member = nodeById.get(id);
-          if (member) conflictingNodes.push(member);
-        }
+        addGroup(constraint.groupA);
+        addGroup(constraint.groupB);
       }
-    });
+    };
+    this.conflictingConstraints.forEach(addConstraint);
     return conflictingNodes;
   }
 
