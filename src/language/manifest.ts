@@ -545,8 +545,8 @@ const HIDE_ATOM: LanguageItem = {
   example: { selector: 'HelperNode' },
   note:
     '`hold: never` is not supported and is silently ignored. ' +
-    'Hiding an atom that a layout constraint places, or that a group contains, makes the spec unsatisfiable: ' +
-    'the layout reports a hidden-node conflict and draws a counterfactual with the conflicting atoms outlined. ' +
+    'Hiding an atom that a constraint sizes or places, or that a group contains, makes the spec unsatisfiable. ' +
+    'The layout reports a hidden-node conflict and draws the conflicting atoms with a dashed outline. ' +
     "Hiding a keyed group's key is fine — the key is not inside the group.",
 };
 
@@ -1026,7 +1026,7 @@ const SOURCE: SourceRules = {
     },
   ],
   supportedBy: ITEMS.filter((i) => i.valueShape !== 'scalar').map((i) => i.id),
-  displayedBy: ['orientation', 'cyclic', 'align', 'group', 'hideAtom'],
+  displayedBy: ['orientation', 'cyclic', 'align', 'group', 'size', 'hideAtom'],
   note:
     'For generators only — hand-written YAML needs no `source`, because there the YAML is the ' +
     'author’s text. Accepted on every block-bodied item so a generator can stamp it uniformly. ' +

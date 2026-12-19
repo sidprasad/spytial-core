@@ -1,7 +1,7 @@
 {
   "language": "spytial-layout-spec",
   "languageVersion": "2026-11-18",
-  "spytialCoreVersion": "6.10.1",
+  "spytialCoreVersion": "6.10.2",
   "versioning": {
     "note": "`languageVersion` is the date the language last changed (YYYY-MM-DD). If it has not moved since the manifest you generated against, nothing you emit needs revisiting. `spytialCoreVersion` records which release produced this file.",
     "deprecations": "A deprecated form keeps parsing and keeps its meaning while it is listed in `deprecations`, and each entry names its replacement and the rewrite to apply. Removal is signalled by `languageVersion` moving, not by the `spytialCoreVersion` major: a removed form leaves this manifest and becomes a parse error, so check `languageVersion` before assuming a spec you generated earlier still parses."
@@ -77,6 +77,7 @@
       "cyclic",
       "align",
       "group",
+      "size",
       "hideAtom"
     ],
     "note": "For generators only — hand-written YAML needs no `source`, because there the YAML is the author’s text. Accepted on every block-bodied item so a generator can stamp it uniformly. The engine carries and displays it for the forms that appear in conflict reports (the `displayedBy` list: the layout constraints and `hideAtom`); on the rest it parses and is ignored. Duplicate rules de-duplicate to one entry, which keeps the first provided source."
@@ -593,7 +594,7 @@
       "example": {
         "selector": "HelperNode"
       },
-      "note": "`hold: never` is not supported and is silently ignored. Hiding an atom that a layout constraint places, or that a group contains, makes the spec unsatisfiable: the layout reports a hidden-node conflict and draws a counterfactual with the conflicting atoms outlined. Hiding a keyed group's key is fine — the key is not inside the group."
+      "note": "`hold: never` is not supported and is silently ignored. Hiding an atom that a constraint sizes or places, or that a group contains, makes the spec unsatisfiable. The layout reports a hidden-node conflict and draws the conflicting atoms with a dashed outline. Hiding a keyed group's key is fine — the key is not inside the group."
     },
     {
       "id": "flag",

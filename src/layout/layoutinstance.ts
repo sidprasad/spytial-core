@@ -33,7 +33,7 @@ import IEvaluator from '../evaluator-contracts';
 import { SelectorArityError } from '../evaluator-contracts';
 import type { IEvaluatorResult } from '../evaluator-contracts';
 import { ColorPicker } from './colorpicker';
-import { type ConstraintError, type ErrorMessages } from './constraint-types';
+import { type ConstraintError, type ErrorMessages, escapeHtml } from './constraint-types';
 import { QualitativeConstraintValidator } from './qualitative-constraint-validator';
 import { markAutoSizedNode } from './auto-sized-nodes';
 import { estimateLabelBox, resolveAttrFontSize, SecondaryLine } from './text-extent';
@@ -393,8 +393,7 @@ export class LayoutInstance {
 
     /**
      * Tracks constraints that were dropped because they reference hidden nodes.
-     * Each entry maps a source constraint description (HTML) to a list of
-     * pairwise constraint descriptions that were skipped.
+     * Each entry maps a source constraint description (HTML) to its conflicts.
      * Reset at the start of each generateLayout() call.
      */
     private hiddenNodeConflicts: Map<string, string[]> = new Map();
@@ -639,38 +638,20 @@ export class LayoutInstance {
     }
 
     /**
-     * Records a conflict where a constraint references a hidden node — an unsatisfiable
-     * combination: the atom cannot be both hidden and placed. The tuple is skipped for
-     * this pass; generateLayout() then builds the counterfactual diagram by re-running
-     * with the hidden atoms shown, and reports the conflict as a layout error.
-     * @param sourceConstraint - The source constraint that references the hidden node
-     * @param pairwiseDescription - A human-readable description of the conflicting pairwise constraint
-     * @param sourceNodeId - The source node of the conflicting relationship
-     * @param targetNodeId - The target node of the conflicting relationship
-     * @param sourceHidden - Whether the source node is hidden by a directive
-     * @param targetHidden - Whether the target node is hidden by a directive
+     * Record a conflict and restore only the hidden participants on the next pass.
+     * A size or group membership needs one atom, a pairwise constraint needs both.
      */
     private recordHiddenNodeConflict(
-        sourceConstraint: ConstraintSource,
-        pairwiseDescription: string,
-        sourceNodeId: string,
-        targetNodeId: string,
-        sourceHidden: boolean,
-        targetHidden: boolean
+        sourceHTML: string,
+        description: string,
+        ...nodeIds: string[]
     ): void {
-        const sourceHTML = sourceConstraint.toHTML();
         if (!this.hiddenNodeConflicts.has(sourceHTML)) {
             this.hiddenNodeConflicts.set(sourceHTML, []);
         }
-        this.hiddenNodeConflicts.get(sourceHTML)!.push(pairwiseDescription);
-
-        // Track which hidden nodes are involved in conflicts, for the hideAtom table
-        // entries and for the counterfactual pass that shows them.
-        if (sourceHidden) {
-            this.conflictedHiddenNodes.add(sourceNodeId);
-        }
-        if (targetHidden) {
-            this.conflictedHiddenNodes.add(targetNodeId);
+        this.hiddenNodeConflicts.get(sourceHTML)!.push(description);
+        for (const id of nodeIds) {
+            if (this.isNodeHiddenByDirective(id)) this.conflictedHiddenNodes.add(id);
         }
     }
 
@@ -686,11 +667,7 @@ export class LayoutInstance {
     private recordHiddenGroupMemberConflict(group: LayoutGroup, hiddenNodeId: string): void {
         const sourceHTML = group.sourceConstraint?.toHTML() ?? `group <code>${group.name}</code>`;
         const description = `${hiddenNodeId} is in group ${group.name}`;
-        if (!this.hiddenNodeConflicts.has(sourceHTML)) {
-            this.hiddenNodeConflicts.set(sourceHTML, []);
-        }
-        this.hiddenNodeConflicts.get(sourceHTML)!.push(description);
-        this.conflictedHiddenNodes.add(hiddenNodeId);
+        this.recordHiddenNodeConflict(sourceHTML, description, hiddenNodeId);
     }
 
 
@@ -1863,7 +1840,7 @@ export class LayoutInstance {
         hiddenSelectors: Map<string, string> = this.hiddenNodeSelectors
     ): HiddenNodeConflictError {
         // Build the IIS-like error messages map:
-        //   Source Constraint HTML → list of conflicting pairwise constraint descriptions
+        //   Source Constraint HTML → list of conflict descriptions
         // Also add a synthetic entry for each hideAtom directive involved
         const sourceConstraintHTMLToLayoutConstraintsHTML = new Map<string, string[]>();
 
@@ -1892,11 +1869,11 @@ export class LayoutInstance {
             const provided = this.hiddenSelectorSources.get(hideSelector);
             const hideHTML = provided
                 ? providedSourceHTML(provided)
-                : `hideAtom with selector <code>${hideSelector}</code>`;
+                : `hideAtom with selector <code>${escapeHtml(hideSelector)}</code>`;
             const hiddenNodeDescriptions: string[] = [];
             for (const nodeId of conflictedIds) {
                 if (hiddenSelectors.get(nodeId) === hideSelector) {
-                    hiddenNodeDescriptions.push(`${nodeId} is hidden`);
+                    hiddenNodeDescriptions.push(`${escapeHtml(nodeId)} is hidden`);
                 }
             }
             if (hiddenNodeDescriptions.length > 0) {
@@ -2053,7 +2030,7 @@ export class LayoutInstance {
                 const targetHidden = this.isNodeHiddenByDirective(targetNodeId);
                 if (sourceHidden || targetHidden) {
                     const description = `${sourceNodeId} is followed by ${targetNodeId} in a ${c.direction} cycle`;
-                    this.recordHiddenNodeConflict(c, description, sourceNodeId, targetNodeId, sourceHidden, targetHidden);
+                    this.recordHiddenNodeConflict(c.toHTML(), description, sourceNodeId, targetNodeId);
                     return; // Skip this tuple
                 }
 
@@ -2322,7 +2299,7 @@ export class LayoutInstance {
                     // Record one description per direction in natural language
                     for (const dir of directions) {
                         const description = describeDroppedOrientationConstraint(sourceNodeId, targetNodeId, dir);
-                        this.recordHiddenNodeConflict(c, description, sourceNodeId, targetNodeId, sourceHidden, targetHidden);
+                        this.recordHiddenNodeConflict(c.toHTML(), description, sourceNodeId, targetNodeId);
                     }
                     return; // Skip this tuple
                 }
@@ -2596,7 +2573,7 @@ export class LayoutInstance {
                 if (sourceHidden || targetHidden) {
                     const alignDir = direction === 'horizontal' ? 'horizontally' : 'vertically';
                     const description = `${sourceNodeId} is ${alignDir} aligned with ${targetNodeId}`;
-                    this.recordHiddenNodeConflict(c, description, sourceNodeId, targetNodeId, sourceHidden, targetHidden);
+                    this.recordHiddenNodeConflict(c.toHTML(), description, sourceNodeId, targetNodeId);
                     return; // Skip this tuple
                 }
 
@@ -3036,23 +3013,32 @@ export class LayoutInstance {
         // the layout spec and must produce exactly the requested dimensions
         // (matching `sat_size` in the Lean mechanization: ∀ a ∈ S, b.width = w
         // ∧ b.height = h).
-        let sizeDirectives = this._layoutSpec.directives.sizes;
-        sizeDirectives.forEach((sizeDirective, specIndex) => {
+        this._layoutSpec.directives.sizes.forEach(({ selector, width, height, source }, specIndex) => {
             let selectedNodes: string[];
-            try {
-                const selectorRes = this.evaluator.evaluate(sizeDirective.selector, { instanceIndex: this.instanceNum });
-                if (!this.acceptSelectorResult(selectorRes, sizeDirective.selector, 'size selector', 'unary', 'size', specIndex)) {
-                    return; // Skip this directive only
+            if (selector === undefined) {
+                // An omitted selector sizes every atom, including those removed by hideAtom.
+                selectedNodes = [...g.nodes(), ...this.hiddenNodeSelectors.keys()];
+            } else {
+                try {
+                    const selectorRes = this.evaluator.evaluate(selector, { instanceIndex: this.instanceNum });
+                    if (!this.acceptSelectorResult(selectorRes, selector, 'size selector', 'unary', 'size', specIndex)) {
+                        return;
+                    }
+                    selectedNodes = selectorRes.selectedAtoms();
+                } catch (error) {
+                    this.recordSelectorError(selector, 'size selector', error);
+                    return;
                 }
-                selectedNodes = selectorRes.selectedAtoms();
-            } catch (error) {
-                this.recordSelectorError(sizeDirective.selector, 'size selector', error);
-                return; // Skip this size directive
             }
-            let width = sizeDirective.width;
-            let height = sizeDirective.height;
 
             selectedNodes.forEach((nodeId) => {
+                if (this.isNodeHiddenByDirective(nodeId)) {
+                    // Size requires a box. Apply it when the counterfactual pass restores this atom.
+                    const sourceHTML = source ? providedSourceHTML(source)
+                        : `size ${width} × ${height} for ${selector === undefined ? 'all atoms' : `<code>${escapeHtml(selector)}</code>`}`;
+                    this.recordHiddenNodeConflict(sourceHTML, `${escapeHtml(nodeId)} must be ${width} × ${height}`, nodeId);
+                    return;
+                }
 
                 if (nodeSizeMap[nodeId]) {
 

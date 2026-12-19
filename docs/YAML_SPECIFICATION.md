@@ -12,7 +12,7 @@ This document describes the YAML structure for defining layout constraints and d
 > Both are pinnable per tag over jsDelivr, attached to each GitHub release, and included in the npm package:
 >
 > ```js
-> const url = 'https://cdn.jsdelivr.net/gh/sidprasad/spytial-core@v6.10.1/docs/spytial-language.json';
+> const url = 'https://cdn.jsdelivr.net/gh/sidprasad/spytial-core@v6.10.2/docs/spytial-language.json';
 > const manifest = await fetch(url).then(r => r.json());
 > manifest.languageVersion;   // e.g. "2026-07-28" — the date the language last changed
 > ```
@@ -370,7 +370,7 @@ This field is for spec **generators** (Spytial integrations). Hand-written YAML 
 | `source.location` | No | string | Where the rule was written, e.g. `tree.py:12`. Appended to the displayed text. |
 
 **Behavior:**
-- Displayed by the forms that appear in conflict reports: `orientation`, `cyclic`, `align`, `group`, and `hideAtom`. Warnings about a constraint's selector (e.g. an unresolved name) use the same text.
+- Conflict reports display the provided source for `orientation`, `cyclic`, `align`, `group`, `size`, and `hideAtom`. Selector warnings for `orientation`, `cyclic`, `align`, and `group` also use this text.
 - Accepted on every other block-bodied item too, so a generator can stamp it uniformly; it parses there and is ignored.
 - Duplicate rules de-duplicate to one entry, which keeps the first provided `source`.
 - Never affects the layout itself — only how the rule is named in reports.
@@ -431,7 +431,9 @@ Hides atoms matching a selector from the visualization.
     selector: InternalNode
 ```
 
-**Conflicts with layout constraints:** an atom cannot be both hidden and placed. If a layout constraint (`orientation`, `align`, `cyclic`) or a `group` contains a hidden atom as a member, the spec is unsatisfiable: the layout reports a hidden-node conflict error, and the diagram shown is a counterfactual in which the conflicting atoms are drawn anyway, outlined with a dashed border. Hiding a keyed group's *key* is fine — the key is not inside the group.
+**Conflicts with layout constraints** arise when `size`, `orientation`, `align`, or `cyclic` requires a hidden atom, or a `group` contains it as a member. The layout reports a hidden-node conflict and draws the conflicting atoms with a dashed outline. A keyed group's key alone can stay hidden.
+
+For example, if `size` selects `A + B` and `hideAtom` selects `B + C`, only `B` conflicts. Both `A` and `B` get the requested dimensions, and `C` stays hidden. Omitting the `size` selector targets every atom, including those selected by `hideAtom`.
 
 ---
 
