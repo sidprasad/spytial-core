@@ -320,9 +320,11 @@ export interface AtomColorDirective extends VisualManipulation {
     color : string;
 }
 
-export interface AtomSizeDirective extends VisualManipulation {
+export interface AtomSizeDirective extends DirectiveOperation {
+    selector?: string;
     height : number;
     width : number;
+    source?: ProvidedSource;
 }
 
 export interface AtomIconDirective extends VisualManipulation {
@@ -497,9 +499,15 @@ function assertPositiveSizeDimension(value: unknown, label: string): void {
     }
 }
 
-function assertValidSizeParams(size: Record<string, unknown>, context: string): void {
+function parseSize(size: AtomSizeDirective, context: 'constraint' | 'directive'): AtomSizeDirective {
     assertPositiveSizeDimension(size.width, `${context} width`);
     assertPositiveSizeDimension(size.height, `${context} height`);
+    return {
+        height: size.height,
+        width: size.width,
+        selector: size.selector,
+        source: parseProvidedSource(size.source)
+    };
 }
 
 
@@ -630,14 +638,7 @@ export function parseLayoutSpec(s: string): LayoutSpec {
           // Also extract size and hideAtom from constraints
           const typedConstraints = constraints as Record<string, any>[];
           sizesFromConstraints = typedConstraints.filter(c => c.size)
-            .map(c => {
-                assertValidSizeParams(c.size, "constraint");
-                return {
-                    height: c.size.height,
-                    width: c.size.width,
-                    selector: c.size.selector
-                };
-            });
+            .map(c => parseSize(c.size, "constraint"));
           
           hiddenAtomsFromConstraints = typedConstraints.filter(c => c.hideAtom)
             .map(c => ({
@@ -1081,15 +1082,7 @@ function parseDirectives(directives: unknown[], warnings: ParseWarning[] = []): 
             "and meaning are unchanged."
         );
     }
-    let sizes : AtomSizeDirective[] = rawSizes
-                .map(d => {
-                    assertValidSizeParams(d.size, "directive");
-                    return {
-                        height: d.size.height,
-                        width: d.size.width,
-                        selector: d.size.selector
-                    };
-                });
+    const sizes = rawSizes.map(d => parseSize(d.size, "directive"));
 
     // edgeColor is the deprecated flat form of edgeStyle. Desugar each into an
     // EdgeStyleRule so both forms resolve through the one edgeStyle path (and

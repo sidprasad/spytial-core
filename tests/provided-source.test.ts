@@ -4,8 +4,7 @@
  * items and cited by conflict reports in place of the engine's own rendering.
  *
  * Covers:
- *  - parsing (`parseProvidedSource`, carrying on all four constraint kinds and
- *    hideAtom, malformed blocks ignored, dedup keeps the first source)
+ *  - parsing (`parseProvidedSource`, malformed blocks ignored, dedup keeps the first source)
  *  - display (`toHTML()` prefers the author text, escaped; fallback unchanged)
  *  - end-to-end conflict reports (positional IIS and hideAtom-vs-constraint)
  *  - the JSON Schema (accepts `source` on block-bodied items, stays closed)
@@ -78,7 +77,7 @@ describe('providedSourceHTML', () => {
 });
 
 describe('parseLayoutSpec carries source', () => {
-  it('onto all four constraint kinds', () => {
+  it('onto orientation, cyclic, align and group constraints', () => {
     const spec = parseLayoutSpec(`
 constraints:
   - orientation:
@@ -306,7 +305,7 @@ constraints:
     expect(manifest.source.supportedBy).not.toContain('flag');
     expect(manifest.source.supportedBy).toContain('orientation');
     expect(manifest.source.supportedBy).toContain('atomStyle');
-    expect(manifest.source.displayedBy).toEqual(['orientation', 'cyclic', 'align', 'group', 'hideAtom']);
+    expect(manifest.source.displayedBy).toEqual(['orientation', 'cyclic', 'align', 'group', 'size', 'hideAtom']);
   });
 });
 

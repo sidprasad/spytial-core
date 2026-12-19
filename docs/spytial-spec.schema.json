@@ -599,7 +599,7 @@
             },
             "source": {
               "$ref": "#/$defs/source",
-              "description": "The rule as its author wrote it in the host surface. Accepted here for uniform generation; not displayed for this item today."
+              "description": "The rule as its author wrote it in the host surface. Cited in conflict reports in place of the engine’s own rendering."
             }
           },
           "additionalProperties": false,

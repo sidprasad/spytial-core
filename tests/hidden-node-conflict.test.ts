@@ -2,7 +2,7 @@
  * Tests for hidden-node conflict detection and reporting.
  *
  * When a hideAtom directive hides a node that is also referenced by a layout constraint
- * (orientation or alignment), the spec is unsatisfiable — the atom cannot be both hidden
+ * (including size), the spec is unsatisfiable — the atom cannot be both hidden
  * and placed. The system should:
  * 1. Report the conflict as an error, in an IIS-like table format
  *    (Source Constraints | Diagram Elements)
@@ -130,6 +130,65 @@ directives: []
 `);
 
       expect(result.error).toBeNull();
+    });
+  });
+
+  describe('Size constraints', () => {
+    it('reports only the intersection and restores the requested dimensions', () => {
+      const { layout, error } = createLayout(`
+constraints:
+  - size: { selector: A + B, width: 150, height: 80 }
+  - hideAtom: { selector: B + C }
+`);
+      expect(error).toMatchObject({ type: 'hidden-node-conflict', reintroducedNodeIds: ['B'] });
+      expect(layout.reintroducedNodes).toMatchObject([{ id: 'B', width: 150, height: 80 }]);
+      expect(layout.nodes.find(n => n.id === 'A')).toMatchObject({ width: 150, height: 80 });
+      expect(layout.hiddenAtoms).toEqual(['C']);
+      const rows = (error as HiddenNodeConflictError).errorMessages.minimalConflictingConstraints;
+      expect(rows.size).toBe(2);
+      const sizeRow = [...rows].find(([key]) => key.includes('size'));
+      expect(sizeRow?.[0]).toContain('A + B');
+      expect(sizeRow?.[1]).toEqual([expect.stringMatching(/B.*150.*80/)]);
+      expect([...rows].find(([key]) => key.includes('hideAtom'))?.[1]).toEqual(['B is hidden']);
+    });
+
+    it.each(['constraints', 'directives'])('cites the size rule under %s when both select the same atom', section => {
+      const { error } = createLayout(`
+${section}:
+  - hideAtom: { selector: B }
+  - size:
+      selector: B
+      width: 130
+      height: 70
+      source: { text: "resize<B>()", location: "tree.py:7" }
+`);
+      expect(isHiddenNodeConflictError(error)).toBe(true);
+      const rows = (error as HiddenNodeConflictError).errorMessages.minimalConflictingConstraints;
+      expect(rows.has('<code>resize&lt;B&gt;()</code> (tree.py:7)')).toBe(true);
+    });
+
+    it('includes hidden atoms when size targets every atom by default', () => {
+      const { layout, error, selectorErrors } = createLayout(`
+constraints:
+  - hideAtom: { selector: B + C }
+  - size: { width: 150, height: 80 }
+`);
+      expect(selectorErrors).toEqual([]);
+      expect(error?.type).toBe('hidden-node-conflict');
+      expect(layout.reintroducedNodes?.map(n => n.id).sort()).toEqual(['B', 'C']);
+      expect(layout.nodes).toHaveLength(4);
+      for (const node of layout.nodes) expect(node).toMatchObject({ width: 150, height: 80 });
+    });
+
+    it('keeps disjoint selections satisfiable', () => {
+      const { layout, error } = createLayout(`
+constraints:
+  - hideAtom: { selector: C }
+  - size: { selector: A, width: 150, height: 80 }
+`);
+      expect(error).toBeNull();
+      expect(layout.hiddenAtoms).toEqual(['C']);
+      expect(layout.reintroducedNodes).toBeUndefined();
     });
   });
 

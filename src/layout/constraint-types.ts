@@ -68,7 +68,7 @@ export interface HiddenNodeConflictError extends ConstraintError {
     type: 'hidden-node-conflict';
     /** Map of hidden node ID → the hideAtom selector that hid it */
     hiddenNodes: Map<string, string>;
-    /** Map of source constraint → list of pairwise descriptions that conflicted with the hide */
+    /** Map of source constraint → descriptions of the conflicts with the hide */
     droppedConstraints: Map<string, string[]>;
     /** Structured error messages for UI rendering (same format as positional errors) */
     errorMessages: ErrorMessages;
@@ -89,7 +89,7 @@ const ID_TOOLTIP_TEXT = "This is a unique identifier in the graph. Hover over gr
  * @param str - String to escape
  * @returns Escaped string safe for HTML insertion
  */
-function escapeHtml(str: string): string {
+export function escapeHtml(str: string): string {
     return str
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')

@@ -266,16 +266,16 @@ Sets the width and height of nodes matching a selector.
 
 ```yaml
 - size:
-    selector: <unary-selector>   # Required
-    width: <number>              # Optional (default: 100)
-    height: <number>             # Optional (default: 60)
+    selector: <unary-selector>   # Optional, defaults to all atoms
+    width: <number>              # Required
+    height: <number>             # Required
 ```
 
 | Field | Required | Type | Default | Description |
 |-------|----------|------|---------|-------------|
-| `selector` | Yes | string | — | Unary selector for target nodes |
-| `width` | No | number | `100` | Width in pixels (must be > 0) |
-| `height` | No | number | `60` | Height in pixels (must be > 0) |
+| `selector` | No | string | All atoms | Unary selector for target nodes |
+| `width` | Yes | number | — | Width in pixels (must be > 0) |
+| `height` | Yes | number | — | Height in pixels (must be > 0) |
 
 ### Example
 
@@ -317,7 +317,7 @@ Removes atoms from the visualization entirely. The atom and all its edges disapp
 
 > **Note:** `hideAtom` is a constraint — it changes what the layout has to place. The `directives` section still accepts it, identically, but that placement is deprecated and warns.
 
-> **Conflicts:** an atom cannot be both hidden and placed. If an `orientation`, `align`, or `cyclic` constraint references a hidden atom, or a `group` contains one as a member, the spec is unsatisfiable — the layout reports a hidden-node conflict error, and the diagram shows a counterfactual in which the conflicting atoms are drawn anyway with a dashed outline. Hiding a keyed group's *key* is fine: the key is not inside the group.
+> **Conflicts** arise when `size`, `orientation`, `align`, or `cyclic` requires a hidden atom, or a `group` contains it as a member. The layout reports a hidden-node conflict and draws the conflicting atoms with a dashed outline. A conflicting `size` constraint still sets the displayed dimensions. A keyed group's key alone can stay hidden.
 
 ```yaml
 - hideAtom:
